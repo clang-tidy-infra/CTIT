@@ -126,22 +126,30 @@ class TestToolchainBuilds(ToolchainDirTestCase):
         self.build_dir = os.path.join(self.source_dir, "build-ctit", self.toolchain.key)
         self.project = Project(name="demo", url="u", commit="c")
 
+    @patch("testers.analyze.prerequisite_targets", return_value=[])
+    @patch("testers.analyze.analyzed_objects", return_value=[])
     @patch("testers.analyze.build_project")
     @patch("testers.analyze.configure_cmake")
-    def test_profile_flags_follow_project_flags(self, mock_cmake, mock_build):
+    def test_profile_flags_follow_project_flags(
+        self, mock_cmake, mock_build, _mock_objects, _mock_prereqs
+    ):
         config = AnalysisConfig(name="demo", cmake_flags=["-DCMAKE_CXX_FLAGS=-O0"])
         configure_project(self.project, config, self.source_dir, self.toolchain)
 
-        _source, build_dir, flags = mock_cmake.call_args[0]
+        _source, build_dir, flags, _output = mock_cmake.call_args[0]
         self.assertEqual(build_dir, self.build_dir)
         self.assertEqual(flags[0], "-DCMAKE_CXX_FLAGS=-O0")
         self.assertEqual(flags[1:], self.toolchain.cmake_flags())
         self.assertTrue(os.path.isfile(os.path.join(build_dir, CONFIGURED_MARKER)))
         self.assertTrue(os.path.isfile(os.path.join(build_dir, RECORD_FILE)))
 
+    @patch("testers.analyze.prerequisite_targets", return_value=[])
+    @patch("testers.analyze.analyzed_objects", return_value=[])
     @patch("testers.analyze.build_project", side_effect=RuntimeError("build failed"))
     @patch("testers.analyze.configure_cmake")
-    def test_failed_reconfigure_removes_marker(self, mock_cmake, mock_build):
+    def test_failed_reconfigure_removes_marker(
+        self, mock_cmake, mock_build, _mock_objects, _mock_prereqs
+    ):
         marker = _touch(os.path.join(self.build_dir, CONFIGURED_MARKER))
         with self.assertRaises(RuntimeError):
             configure_project(
