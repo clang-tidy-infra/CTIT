@@ -1,8 +1,8 @@
-name: Daily Check Timings
+name: Weekly Check Timings
 
 on:
   schedule:
-    - cron: '0 21 * * *'
+    - cron: '0 21 * * 0'
   workflow_dispatch:
 
 permissions: {}
@@ -123,11 +123,11 @@ jobs:
             --repo "$REPO" \
             --run-id "$RUN_ID" \
             --summary-file crash-summary.md \
-            --run-name "daily all-checks" \
+            --run-name "weekly all-checks" \
             --output-file crash-issue.md
           # Comment on the open issue, if any, so a crash that is not fixed yet
-          # does not open a new issue every day.
-          TITLE="Daily all-checks crashes"
+          # does not open a new issue every week.
+          TITLE="Weekly all-checks crashes"
           NUMBER=$(gh issue list --repo "$REPO" --state open --author app/github-actions \
             --search "\"$TITLE\" in:title" --json number,title \
             --jq "map(select(.title | startswith(\"$TITLE\"))) | .[0].number // empty")

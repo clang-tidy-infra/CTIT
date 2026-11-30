@@ -258,8 +258,8 @@ class TestNeedsStaticAnalyzer(unittest.TestCase):
             with self.subTest(check_name=check_name):
                 self.assertEqual(needs_static_analyzer(check_name), expected)
 
-    def test_daily_timings_glob_keeps_every_project(self):
-        # .github/workflows/daily-check-timings.yaml
+    def test_weekly_timings_glob_keeps_every_project(self):
+        # .github/workflows/weekly-check-timings.yaml
         self.assertFalse(
             needs_static_analyzer(
                 "*,-clang-analyzer-*,-bugprone-unchecked-optional-access,"

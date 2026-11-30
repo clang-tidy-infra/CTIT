@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Post the daily clang-tidy check timings as a comment on a tracking issue.
+"""Post the weekly clang-tidy check timings as a comment on a tracking issue.
 
 Each run adds one comment to the open issue labelled ``check-timings`` and
 opens that issue if there is none. The comment compares the timings with the
@@ -24,8 +24,8 @@ from crash_detection.parse_check_profile import combine_profiles, load_profiles
 from pr_watcher.github_api import PAGE_SIZE, GitHubClient, GitHubError
 
 TRACKING_LABEL = "check-timings"
-TRACKING_TITLE = "Daily check timings"
-WORKFLOW_FILE = "daily-check-timings.yaml"
+TRACKING_TITLE = "Weekly check timings"
+WORKFLOW_FILE = "weekly-check-timings.yaml"
 LLVM_REPO_URL = "https://github.com/llvm/llvm-project"
 # A change is notable only above both thresholds. Between two consecutive runs
 # on the same runner, checks drifted by about 2% (at most ~13%), and the
@@ -318,7 +318,7 @@ def create_tracking_issue(client: GitHubClient, repo: str) -> int:
             {
                 "name": TRACKING_LABEL,
                 "color": "c5def5",
-                "description": "Daily clang-tidy check timings",
+                "description": "Weekly clang-tidy check timings",
             },
         )
     except GitHubError as error:
@@ -326,7 +326,7 @@ def create_tracking_issue(client: GitHubClient, repo: str) -> int:
             raise
     workflow_url: str = f"https://github.com/{repo}/actions/workflows/{WORKFLOW_FILE}"
     body: str = (
-        f"The [Daily Check Timings]({workflow_url}) workflow posts the wall time "
+        f"The [Weekly Check Timings]({workflow_url}) workflow posts the wall time "
         "of every clang-tidy check, summed over all test projects, as a comment "
         "below. Each comment lists the changes since the previous one.\n"
     )

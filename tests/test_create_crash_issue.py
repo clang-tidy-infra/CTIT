@@ -22,7 +22,7 @@ class TestMain(unittest.TestCase):
                     "--run-id",
                     "1",
                     "--run-name",
-                    "daily all-checks",
+                    "weekly all-checks",
                     "--output-file",
                     "crash-issue.md",
                 ]
@@ -33,7 +33,7 @@ class TestMain(unittest.TestCase):
             finally:
                 os.chdir(cwd)
 
-        self.assertIn("Crashes detected in daily all-checks run.", body)
+        self.assertIn("Crashes detected in weekly all-checks run.", body)
         self.assertIn("https://github.com/owner/repo/actions/runs/1", body)
         self.assertIn("## Crash Summary", body)
 

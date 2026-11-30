@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the public JSON record for one daily check timings run.
+"""Build the public JSON record for one weekly check timings run.
 
 The record has the wall time of each check per project and summed over all
 projects, as in the tracking issue comment, the number of warnings of each check

@@ -216,7 +216,12 @@ class TestTrackingIssue(unittest.TestCase):
             [path for path, _ in client.posts],
             ["repos/org/repo/labels", "repos/org/repo/issues"],
         )
+        self.assertEqual(client.posts[1][1]["title"], "Weekly check timings")
         self.assertEqual(client.posts[1][1]["labels"], ["check-timings"])
+        self.assertIn(
+            "actions/workflows/weekly-check-timings.yaml",
+            client.posts[1][1]["body"],
+        )
 
     def test_existing_label_is_fine(self):
         client = FakeClient(fail_label='422 {"code":"already_exists"}')
