@@ -15,7 +15,7 @@ authors = [
     {name = "Victor Baranov", email = "vbvictor@proton.me"},
 ]
 dependencies = [
-    "argcomplete==3.7.2",
+    "argcomplete==3.8.0",
 ]
 keywords = [
     "clang-tidy",
@@ -54,7 +54,7 @@ dev = [
     "shellcheck-py==0.11.0.1",
     "validate-pyproject[all]==0.27",
     "yamllint==1.38.0",
-    "ruff==0.17.5",
+    "ruff==0.17.6",
     "mypy==2.4.1",
     "zizmor==1.30.1",
 ]
