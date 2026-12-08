@@ -21,7 +21,7 @@ on:
         type: boolean
         default: false
       profile:
-        description: 'Toolchain profile bundled in the runner image (e.g. libcxx-21); leave empty for the default toolchain'
+        description: 'Toolchain profile: libstdcxx-13, libstdcxx-15, libcxx-21, or libcxx-24; leave empty for Clang 21 with libstdc++ 15'
         required: false
   issues:
     types: labeled

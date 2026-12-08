@@ -274,6 +274,15 @@ class TestBundledProfiles(unittest.TestCase):
             self.assertTrue(
                 version.startswith(os.path.basename(toolchain.gcc_install_dir))
             )
+        else:
+            self.assertEqual(int(version) // 10000, int(toolchain.name.split("-")[-1]))
+            # Both the library and its transitive ABI dependency must come from
+            # this profile, not the system's other libc++ installation.
+            libraries = _run("ldd", base + "-cxx")
+            for library in ("libc++.so.1", "libc++abi.so.1"):
+                self.assertIn(
+                    f"{library} => {toolchain.library_dir}/{library}", libraries
+                )
 
         _run(toolchain.cc, "-Werror", "-c", base + ".c", "-o", base + ".c.o")
         _run(toolchain.cc, "-Werror", *link, base + ".c.o", "-o", base + "-c")
