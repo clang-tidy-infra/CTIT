@@ -106,8 +106,10 @@ jobs:
         id: set-runner
         uses: mikehardy/runner-fallback-action@dc7732f9e532c451b2527b288ba8d58fd4b0a4ca # v1.1.0
         with:
-          primary-runner: "ARM64"
-          fallback-runner: "k8s"
+          primary-runner: "self-hosted,X64"
+          fallback-runner: "ARM64"
+          primaries-required: 1
+          fallback-on-error: true
           github-token: ${{ secrets.RUNNER_ACCESS_TOKEN }}
 
   run-analysis:
@@ -234,8 +236,8 @@ jobs:
         if: env.COMPARE_BASELINE == 'true'
         shell: bash
         run: |
-          llvm-project/build/bin/clang-tidy --list-checks --checks='*' > logs/baseline-checks.txt
-          if [[ ",$CHECK_NAME" == *,clang-diagnostic-lifetime-safety* ]] || sed 's/^[[:space:]]*//' logs/baseline-checks.txt | grep -Fx -- "$CHECK_NAME" > /dev/null; then
+          llvm-project/build/bin/clang-tidy --list-checks --allow-enabling-analyzer-alpha-checkers --checks='*' > logs/baseline-checks.txt
+          if [[ ",$CHECK_NAME" == *,clang-diagnostic-* ]] || sed 's/^[[:space:]]*//' logs/baseline-checks.txt | grep -Fx -- "$CHECK_NAME" > /dev/null; then
             ./ctit.py analyze --check-name "$CHECK_NAME" \
               --clang-tidy-binary llvm-project/build/bin/clang-tidy \
               --run-tidy-script logs/run-clang-tidy.py \
@@ -365,7 +367,7 @@ jobs:
         run: |
           if [ -f report.md ]; then
             {
-              printf '\n<details>\n<summary><b>AI False-Positive Analysis</b> (click to expand)</summary>\n\n'
+              printf '\n<details>\n<summary><b>AI False-Positive Analysis</b></summary>\n\n'
               cat report.md
               printf '\n</details>\n'
             } >> issue.md

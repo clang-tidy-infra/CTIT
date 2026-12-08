@@ -5,6 +5,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from testers.toolchain import NAME_RE
+from testers.analyze import (
+    ANALYZER_PREFIX,
+    needs_static_analyzer,
+    names_compiler_warnings,
+)
 
 
 @dataclass
@@ -14,6 +19,23 @@ class ParseResult:
     tidy_config: str
     compare_baseline: bool = False
     profile: str = ""
+    static_analyzer: bool = False
+
+
+def _analyzer_option(check_name: str, key: str, value: str) -> tuple[str, str]:
+    """Return the CheckOptions key and value of a static analyzer option.
+
+    clang-tidy hands ``clang-analyzer-<checker>:<option>`` to the analyzer and
+    silently drops ``<checker>.<option>``. An option can belong to another
+    checker, such as the modeling checker behind the tested one, so a line may
+    name it: ``unix.DynamicMemoryModeling:Optimistic: true``.
+    """
+    # Checker names always contain a dot, option names never do.
+    if "." not in key:
+        return f"{check_name}:{key}", value
+    option, _, value = value.partition(":")
+    checker: str = key.removeprefix(ANALYZER_PREFIX)
+    return f"{ANALYZER_PREFIX}{checker}:{option.strip()}", value.strip()
 
 
 def _looks_like_pr_link(token: str) -> bool:
@@ -65,7 +87,9 @@ def parse_body(body: str) -> ParseResult:
         key: str = key_raw.strip()
         value: str = value_raw.strip()
 
-        if "." in key:
+        if check_name.startswith(ANALYZER_PREFIX):
+            full_key, value = _analyzer_option(check_name, key, value)
+        elif "." in key:
             prefix, actual_key = key.split(".", 1)
             if prefix != check_name:
                 print(
@@ -88,15 +112,11 @@ def parse_body(body: str) -> ParseResult:
         pr_link=pr_link,
         check_name=check_name,
         tidy_config=tidy_config,
+        # A Clang PR changes warnings that already fire, so show what changed.
         compare_baseline=bool(pr_link)
-        and (
-            "/baseline" in lines[1:]
-            or any(
-                check.startswith("clang-diagnostic-lifetime-safety")
-                for check in check_name.split(",")
-            )
-        ),
+        and ("/baseline" in lines[1:] or names_compiler_warnings(check_name)),
         profile=_parse_profile(lines[1:]),
+        static_analyzer=needs_static_analyzer(check_name),
     )
 
 
@@ -117,6 +137,9 @@ def main() -> None:
             f.write(f"TIDY_CONFIG<<EOF\n{result.tidy_config}\nEOF\n")
             f.write(f"COMPARE_BASELINE={str(result.compare_baseline).lower()}\n")
             f.write(f"PROFILE={result.profile}\n")
+            f.write(
+                f"CTIT_STATIC_ANALYZER={'ON' if result.static_analyzer else 'OFF'}\n"
+            )
     except OSError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)

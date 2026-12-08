@@ -14,3 +14,4 @@ https://github.com/llvm/llvm-project/pull/REPLACE_ME CHECK_NAME
 <!-- To pass check options, add them below, one per line, e.g `OPTION_NAME: VALUE`. -->
 <!-- To build the projects with another C++ standard library, add e.g. `/profile libcxx-21`. -->
 <!-- Available profiles: libstdcxx-13, libstdcxx-15, libcxx-21 (Clang 21), and libcxx-24 (Clang 22, libc++ snapshot). Omitting /profile uses Clang 21 with libstdc++ 15. -->
+<!-- To test a Clang compiler warning, use `clang-diagnostic-<flag>` as the check name, e.g. `clang-diagnostic-shadow`. -->

@@ -17,6 +17,9 @@ DEFAULT_LOG_DIR = "logs"
 
 # run-clang-tidy progress lines, e.g. "[  1/165]"; they go to progress.log.
 _PROGRESS_RE = re.compile(r"^\[\s*\d+/\d+\]|^Running clang-tidy in ")
+# run-clang-tidy prints this and exits before analyzing any file when clang-tidy
+# cannot start, e.g. when no check matches -checks or the config is invalid.
+STARTUP_FAILURE = "Unable to run clang-tidy."
 
 # Written into a profile's build directory once its configure and build succeed.
 CONFIGURED_MARKER = "ctit-configured"
@@ -26,7 +29,12 @@ ANALYSIS_CONFIG_FIELDS = {
     "cmake_flags",
     "build_targets",
     "file_regex",
+    "static_analyzer",
 }
+
+ANALYZER_PREFIX = "clang-analyzer-"
+DIAGNOSTIC_PREFIX = "clang-diagnostic-"
+_LEVEL_DIAGNOSTICS = {"error", "warning", "remark", "unknown"}
 
 
 @dataclass
@@ -38,6 +46,7 @@ class AnalysisConfig:
     cmake_flags: list[str] = field(default_factory=list)
     build_targets: list[str] = field(default_factory=list)
     file_regex: str | None = None
+    static_analyzer: bool = True
 
 
 def get_analysis_configs(
@@ -52,6 +61,37 @@ def get_analysis_configs(
         fields = {k: v for k, v in proj.items() if k in ANALYSIS_CONFIG_FIELDS}
         configs[name] = AnalysisConfig(name=name, **fields)
     return configs
+
+
+def needs_static_analyzer(check_name: str) -> bool:
+    """Whether the -checks glob enables any clang-analyzer-* check.
+
+    As in clang-tidy, a later pattern overrides an earlier one, so
+    ``*,-clang-analyzer-*`` enables none. A positive pattern counts if it can
+    match an analyzer check, a negative one only if it matches all of them.
+    """
+    enabled = False
+    for pattern in check_name.split(","):
+        pattern = pattern.strip()
+        negative = pattern.startswith("-")
+        pattern = pattern.removeprefix("-").strip()
+        if not pattern:
+            continue
+        literal = pattern.split("*", 1)[0]
+        if negative:
+            if pattern == f"{literal}*" and ANALYZER_PREFIX.startswith(literal):
+                enabled = False
+        elif ANALYZER_PREFIX.startswith(literal) or literal.startswith(ANALYZER_PREFIX):
+            enabled = True
+    return enabled
+
+
+def names_compiler_warnings(check_name: str) -> bool:
+    """Whether the -checks glob names a Clang warning, e.g. clang-diagnostic-shadow."""
+    return any(
+        check.startswith(DIAGNOSTIC_PREFIX) and check != f"{DIAGNOSTIC_PREFIX}error"
+        for check in map(str.strip, check_name.split(","))
+    )
 
 
 def find_run_tidy_script() -> str | None:
@@ -145,26 +185,22 @@ def check_flags(check_name: str) -> list[str]:
     flags: list[str] = []
     for check in check_name.split(","):
         check = check.strip()
-        if check == "clang-diagnostic-error":
-            # Compiler errors need no warning flag; -Werror would promote warnings.
-            flags.append("-allow-no-checks")
+        if not check.startswith(DIAGNOSTIC_PREFIX):
             continue
-        if check.startswith("clang-diagnostic-lifetime-safety"):
+        # clang-tidy does not count compiler diagnostics as enabled checks.
+        flags.append("-allow-no-checks")
+        name = check.removeprefix(DIAGNOSTIC_PREFIX)
+        if name in _LEVEL_DIAGNOSTICS:
+            # These have no warning option; -Werror would promote warnings.
+            continue
+        if name.startswith("lifetime-safety"):
             # Enable the known parent group; -checks retains the output filter.
-            flags += [
-                "-allow-no-checks",
-                "-extra-arg=-Wlifetime-safety-all",
-                "-extra-arg=-Wno-error=lifetime-safety-all",
-            ]
-            continue
-        if check.startswith("clang-diagnostic-"):
-            group = check.removeprefix("clang-diagnostic-").rstrip("*").rstrip("-")
-            if group and "*" not in group:
-                flags += [
-                    "-allow-no-checks",
-                    f"-extra-arg=-W{group}",
-                    f"-extra-arg=-Wno-error={group}",
-                ]
+            group = "lifetime-safety-all"
+        else:
+            group = name.rstrip("*").rstrip("-")
+            if not group or "*" in group:
+                continue
+        flags += [f"-extra-arg=-W{group}", f"-extra-arg=-Wno-error={group}"]
     return list(dict.fromkeys(flags))
 
 
@@ -180,8 +216,11 @@ def run_clang_tidy(
     tidy_config: str | None,
     skip_headers: bool = False,
     profile: bool = False,
-) -> None:
-    """Run run-clang-tidy.py and save output to log file."""
+) -> bool:
+    """Run run-clang-tidy.py and save output to log file.
+
+    Return False if clang-tidy did not start, so no check ran.
+    """
     cmd = [
         "python3",
         "-u",
@@ -192,6 +231,7 @@ def run_clang_tidy(
         build_dir,
         f"-checks=-*,{check_name}",
         "-quiet",
+        "-allow-enabling-alpha-checkers",
         *check_flags(check_name),
     ]
 
@@ -218,16 +258,20 @@ def run_clang_tidy(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
         )
         assert proc.stdout is not None
+        started = True
         for line in proc.stdout:
             if _PROGRESS_RE.match(line):
                 print(line, end="")
                 progress.write(line)
             else:
                 log.write(line)
+                if line.strip() == STARTUP_FAILURE:
+                    started = False
         proc.wait()
         elapsed = time.monotonic() - start
         log.write(f"\nCTIT analysis elapsed seconds: {elapsed:.6f}\n")
         print(f"Analysis time: {elapsed:.2f}s")
+    return started
 
 
 def configure_project(
@@ -295,15 +339,18 @@ def analyze_project(
     skip_headers: bool = False,
     profile: bool = False,
     toolchain: Toolchain | None = None,
-) -> None:
-    """Run clang-tidy analysis on a single project."""
+) -> bool:
+    """Run clang-tidy analysis on a single project.
+
+    Return False if clang-tidy did not start.
+    """
     source_dir = os.path.abspath(source_dir)
     build_dir = build_dir_for(source_dir, toolchain)
     log_file = os.path.join(log_dir, f"{project.name}.log")
 
     print(f"[{project.name}] Starting analysis for check: {check_name}")
 
-    run_clang_tidy(
+    started = run_clang_tidy(
         clang_tidy_bin,
         run_tidy_script,
         build_dir,
@@ -318,6 +365,7 @@ def analyze_project(
     )
 
     print(f"[{project.name}] Finished. Log saved to {log_file}")
+    return started
 
 
 def analyze(
@@ -385,10 +433,14 @@ def analyze(
     progress_file = os.path.join(log_dir, "progress.log")
     open(progress_file, "w").close()
 
+    static_analyzer = needs_static_analyzer(check_name)
     for project in projects:
         config = configs.get(project.name, AnalysisConfig(name=project.name))
+        if static_analyzer and not config.static_analyzer:
+            print(f"[{project.name}] Skipped: excluded from static analyzer checks")
+            continue
         source_dir = os.path.join(work_dir, project.name)
-        analyze_project(
+        started = analyze_project(
             project,
             config,
             source_dir,
@@ -402,3 +454,12 @@ def analyze(
             profile,
             toolchain,
         )
+        if not started:
+            log_file = os.path.join(log_dir, f"{project.name}.log")
+            with open(log_file, errors="replace") as log:
+                output = log.read().strip()
+            print(
+                f"Error: clang-tidy did not start, so no check ran:\n{output}",
+                file=sys.stderr,
+            )
+            sys.exit(1)

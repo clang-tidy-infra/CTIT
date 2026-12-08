@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from crash_detection.detect_crashes import Crash
 from testers.generate_report import (
+    MAX_ANALYZER_NOTES,
     MAX_CRASH_EXAMPLES,
     Issue,
     Note,
@@ -460,6 +461,50 @@ class TestNotes(unittest.TestCase):
         self.assertIn("1. `a.cpp:1` Calling 'f&lt;int&gt;' &amp; more\n", f.getvalue())
 
 
+class TestAnalyzerNotes(unittest.TestCase):
+    def _render(self, check_name, count):
+        issue = Issue("a.cpp", 1, 1, "warning", "msg", check_name)
+        issue.notes.extend(
+            Note("a.cpp", n, f"step {n}", True) for n in range(1, count + 1)
+        )
+        f = io.StringIO()
+        write_project_details(f, ProjectResult(name="p", issues=[issue]), {})
+        return f.getvalue()
+
+    def test_keeps_the_end_of_a_long_path(self):
+        total = MAX_ANALYZER_NOTES + 5
+        output = self._render("clang-analyzer-core.NullDereference", total)
+        self.assertIn("_5 earlier notes omitted, see the log._", output)
+        self.assertNotIn("step 5\n", output)
+        self.assertIn("6. `a.cpp:6` step 6\n", output)
+        self.assertIn(f"{total}. `a.cpp:{total}` step {total}\n", output)
+
+    def test_short_path_is_complete(self):
+        output = self._render("clang-analyzer-core.NullDereference", MAX_ANALYZER_NOTES)
+        self.assertNotIn("omitted", output)
+        self.assertIn("1. `a.cpp:1` step 1\n", output)
+
+    def test_other_checks_keep_every_note(self):
+        output = self._render("readability-function-cognitive-complexity", 15)
+        self.assertNotIn("omitted", output)
+        self.assertIn("1. `a.cpp:1` step 1\n", output)
+
+    def test_macro_expansions_are_dropped_from_analyzer_paths(self):
+        issue = Issue("a.cpp", 1, 1, "warning", "msg", "clang-analyzer-x")
+        issue.notes = [
+            Note("a.cpp", 1, "step 1", True),
+            Note("a.h", 2, "expanded from macro 'M'", True),
+            Note("a.h", 3, "expanded from here", True),
+            Note("a.cpp", 4, "step 2", True),
+        ]
+        f = io.StringIO()
+        write_project_details(f, ProjectResult(name="p", issues=[issue]), {})
+        output = f.getvalue()
+        self.assertNotIn("expanded from", output)
+        self.assertNotIn("omitted", output)
+        self.assertIn("2. `a.cpp:4` step 2\n", output)
+
+
 class TestWriteProjectDetails(unittest.TestCase):
     def test_no_issues_no_crash_writes_nothing(self):
         f = io.StringIO()
@@ -467,13 +512,14 @@ class TestWriteProjectDetails(unittest.TestCase):
         write_project_details(f, result, {})
         self.assertEqual(f.getvalue(), "")
 
-    def test_crash_banner(self):
+    def test_crash_without_stack_dump(self):
         f = io.StringIO()
         result = ProjectResult(name="proj", has_crash=True)
         write_project_details(f, result, {})
         output = f.getvalue()
-        self.assertIn("CRASH DETECTED", output)
         self.assertIn("<details>", output)
+        self.assertIn("proj Details (0 warnings, 0 errors, crashed)", output)
+        self.assertIn("_Crashed, but the log has no stack dump._", output)
 
     def test_crash_details_include_stack_dump(self):
         f = io.StringIO()
@@ -488,6 +534,7 @@ class TestWriteProjectDetails(unittest.TestCase):
         self.assertIn("**`bugprone-x`**", output)
         self.assertIn("Stack dump:", output)
         self.assertIn("ASTMatcher: Processing", output)
+        self.assertNotIn("no stack dump", output)
         # Nested <details> would break comment slimming.
         self.assertEqual(output.count("<details>"), 1)
 
@@ -501,7 +548,7 @@ class TestWriteProjectDetails(unittest.TestCase):
         result = ProjectResult(name="proj", has_crash=True, crashes=crashes)
         write_project_details(f, result, {})
         output = f.getvalue()
-        self.assertIn("(3 crash(es))", output)
+        self.assertIn("proj Details (0 warnings, 0 errors, 3 crashes)", output)
         self.assertIn("**`check-a`** - 2 crash(es)", output)
         self.assertIn("**`check-b`** - 1 crash(es)", output)
         # Only the first occurrence of a check is shown.
@@ -533,6 +580,7 @@ class TestWriteProjectDetails(unittest.TestCase):
         result = ProjectResult(name="proj", warnings_count=1, issues=[issue])
         write_project_details(f, result, {})
         output = f.getvalue()
+        self.assertIn("proj Details (1 warnings, 0 errors, 0 crashes)", output)
         self.assertIn("src/file.cpp", output)
         self.assertIn("unused var", output)
         self.assertIn("`[bugprone-unused]`", output)

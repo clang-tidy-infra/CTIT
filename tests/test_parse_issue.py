@@ -46,14 +46,16 @@ class TestParseIssue(unittest.TestCase):
         result = parse_body("https://example.com/pr check\nOption: /baseline")
         self.assertFalse(result.compare_baseline)
 
-    def test_lifetime_baseline_defaults(self):
+    def test_compiler_warning_baseline_defaults(self):
         for checks, expected in (
             ("clang-diagnostic-lifetime-safety*", True),
             ("clang-diagnostic-lifetime-safety-use-after-scope", True),
             ("clang-diagnostic-lifetime-safety-*suggestions", True),
             ("bugprone-*,clang-diagnostic-lifetime-safety-noescape", True),
             ("bugprone-*,-clang-diagnostic-lifetime-safety*", False),
-            ("clang-diagnostic-unused-variable", False),
+            ("clang-diagnostic-unused-variable", True),
+            ("clang-diagnostic-unused-*", True),
+            ("bugprone-*,clang-diagnostic-error", False),
             ("bugprone-*", False),
         ):
             with self.subTest(checks=checks):
@@ -132,6 +134,66 @@ class TestParseIssue(unittest.TestCase):
             "bugprone-use-after-move.VariableCase",
             config["CheckOptions"],
         )
+
+    def _analyzer_options(self, body):
+        return json.loads(parse_body(body).tidy_config)["CheckOptions"]
+
+    def test_analyzer_option_takes_a_colon(self):
+        options = self._analyzer_options("""
+        https://github.com/llvm/llvm-project/pull/789 clang-analyzer-optin.cplusplus.UninitializedObject
+        Pedantic: true
+        """)
+        self.assertEqual(
+            options,
+            {"clang-analyzer-optin.cplusplus.UninitializedObject:Pedantic": "true"},
+        )
+
+    def test_analyzer_option_of_another_checker(self):
+        # unix.Malloc reads its options from the modeling checker behind it.
+        for line in (
+            "unix.DynamicMemoryModeling:Optimistic: true",
+            "clang-analyzer-unix.DynamicMemoryModeling:Optimistic: true",
+            "unix.DynamicMemoryModeling : Optimistic : true",
+        ):
+            with self.subTest(line=line):
+                options = self._analyzer_options(
+                    f"clang-analyzer-unix.Malloc\n{line}\n"
+                )
+                self.assertEqual(
+                    options,
+                    {"clang-analyzer-unix.DynamicMemoryModeling:Optimistic": "true"},
+                )
+
+    def test_analyzer_option_value_keeps_its_colons(self):
+        options = self._analyzer_options(
+            "clang-analyzer-core.NullDereference\n"
+            "core.NullDereference:Path: a:b\n"
+            "Other: c:d\n"
+        )
+        self.assertEqual(
+            options,
+            {
+                "clang-analyzer-core.NullDereference:Path": "a:b",
+                "clang-analyzer-core.NullDereference:Other": "c:d",
+            },
+        )
+
+    def test_static_analyzer_only_for_globs_that_reach_it(self):
+        for check_name, expected in (
+            ("clang-analyzer-unix.Malloc", True),
+            ("clang-analyzer-alpha.*", True),
+            ("clang-analyzer-*", True),
+            ("clang-*", True),
+            ("*", True),
+            ("bugprone-*,clang-analyzer-core.NullDereference", True),
+            ("bugprone-argument-comment", False),
+            ("bugprone-*,-clang-analyzer-*", False),
+            ("*,-clang-analyzer-*", False),
+            ("clang-diagnostic-lifetime-safety-*", False),
+            ("clang-diagnostic-error", False),
+        ):
+            with self.subTest(check_name=check_name):
+                self.assertEqual(parse_body(check_name).static_analyzer, expected)
 
     def test_check_name_without_pr_link(self):
         result = parse_body("bugprone-argument-comment")

@@ -21,6 +21,8 @@ DEFAULT_OUTPUT_FILE = "issue.md"
 MAX_CRASH_EXAMPLES = 3
 RESULTS_MARKER = "<!-- ctit-results -->"
 MAX_DIFF_LIST_CHARS = 25_000
+MAX_ANALYZER_NOTES = 5
+_MACRO_BACKTRACE = ("expanded from macro '", "expanded from here")
 
 
 @dataclass
@@ -276,7 +278,13 @@ def format_issue(issue: Issue, base_url: str | None, project: str | None = None)
     text = f"#### {icon} {loc_text}\n{issue.message} `[{issue.check_name}]`\n"
     if issue.context:
         text += f"  ```cpp\n  {issue.context}\n  ```\n"
-    return text + format_notes(issue.notes, base_url)
+    notes: list[Note] = issue.notes
+    omitted = 0
+    if issue.check_name.startswith("clang-analyzer-"):
+        notes = [n for n in notes if not n.message.startswith(_MACRO_BACKTRACE)]
+        omitted = max(0, len(notes) - MAX_ANALYZER_NOTES)
+        notes = notes[omitted:]
+    return text + format_notes(notes, base_url, omitted)
 
 
 def write_diff_list(
@@ -367,7 +375,15 @@ def write_project_details(
     if not result.issues and not result.has_crash:
         return
 
-    summary_text = f"{result.name} Details ({result.warnings_count} warnings, {result.errors_count} errors)"
+    if result.crashes:
+        crash_text = f"{len(result.crashes)} crashes"
+    else:
+        # A segfault without a stack dump leaves no count.
+        crash_text = "crashed" if result.has_crash else "0 crashes"
+    summary_text = (
+        f"{result.name} Details ({result.warnings_count} warnings, "
+        f"{result.errors_count} errors, {crash_text})"
+    )
     f.write(f"\n<details>\n<summary><strong>{summary_text}</strong></summary>\n\n")
 
     if result.has_crash:
@@ -379,12 +395,17 @@ def write_project_details(
     f.write("\n</details>\n")
 
 
-def format_notes(notes: list[Note], base_url: str | None) -> str:
-    """Returns the notes of a diagnostic as a numbered list."""
+def format_notes(notes: list[Note], base_url: str | None, omitted: int = 0) -> str:
+    """Returns the notes of a diagnostic as a numbered list.
+
+    omitted earlier notes are left out; the list keeps their numbering.
+    """
     if not notes:
         return ""
     lines = ["Notes:\n"]
-    for number, note in enumerate(notes, 1):
+    if omitted:
+        lines.append(f"_{_count(omitted, 'earlier note')} omitted, see the log._\n\n")
+    for number, note in enumerate(notes, omitted + 1):
         location = f"{note.file_path}:{note.line}"
         if note.in_project and base_url:
             location = f"[{location}]({base_url}/{note.file_path}#L{note.line})"
@@ -396,10 +417,10 @@ def format_notes(notes: list[Note], base_url: str | None) -> str:
 
 
 def write_crash_details(f: TextIO, result: ProjectResult) -> None:
-    """Writes the crash banner and a stack dump excerpt per crashing check."""
-    total = len(result.crashes)
-    count_text = f" ({total} crash(es))" if total else ""
-    f.write(f"🚨 **CRASH DETECTED** in this project!{count_text}\n\n")
+    """Writes a stack dump excerpt per crashing check."""
+    if not result.crashes:
+        f.write("_Crashed, but the log has no stack dump._\n\n")
+        return
 
     grouped = sorted(
         group_by_check(result.crashes).items(), key=lambda item: -len(item[1])

@@ -1,9 +1,12 @@
+import io
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from unittest.mock import MagicMock, patch
 
 from testers.analyze import (
+    needs_static_analyzer,
     AnalysisConfig,
     analyze,
     analyze_project,
@@ -16,6 +19,7 @@ from testers.analyze import (
     remove_clang_tidy_configs,
     run_clang_tidy,
     get_analysis_configs,
+    names_compiler_warnings,
 )
 from testers.config import Project
 
@@ -185,11 +189,83 @@ class TestCheckFlags(unittest.TestCase):
                     ],
                 )
 
-    def test_unmappable_diagnostic_globs_are_skipped(self):
-        self.assertEqual(check_flags("clang-diagnostic-*"), [])
-        self.assertEqual(check_flags("clang-diagnostic-*lifetime*"), [])
+    def test_warning_is_enabled_and_kept_a_warning(self):
+        self.assertEqual(
+            check_flags("bugprone-*, clang-diagnostic-unused-variable"),
+            [
+                "-allow-no-checks",
+                "-extra-arg=-Wunused-variable",
+                "-extra-arg=-Wno-error=unused-variable",
+            ],
+        )
+
+    def test_diagnostics_without_an_option_enable_nothing(self):
+        for checks in ("clang-diagnostic-warning", "clang-diagnostic-remark"):
+            with self.subTest(checks=checks):
+                self.assertEqual(check_flags(checks), ["-allow-no-checks"])
+
+    def test_glob_enables_its_prefix_group(self):
+        self.assertEqual(
+            check_flags("clang-diagnostic-unused-*"),
+            [
+                "-allow-no-checks",
+                "-extra-arg=-Wunused",
+                "-extra-arg=-Wno-error=unused",
+            ],
+        )
+
+    def test_unmappable_diagnostic_globs_only_allow_no_checks(self):
+        self.assertEqual(check_flags("clang-diagnostic-*"), ["-allow-no-checks"])
+        self.assertEqual(
+            check_flags("clang-diagnostic-*lifetime*"), ["-allow-no-checks"]
+        )
         self.assertEqual(check_flags("-clang-diagnostic-unused-variable"), [])
         self.assertEqual(check_flags("-clang-diagnostic-lifetime-safety*"), [])
+
+
+class TestNamesCompilerWarnings(unittest.TestCase):
+    def test_names_a_compiler_warning(self):
+        for check_name, expected in (
+            ("clang-diagnostic-unused-variable", True),
+            ("clang-diagnostic-*", True),
+            ("bugprone-*, clang-diagnostic-lifetime-safety*", True),
+            ("clang-diagnostic-error", False),
+            ("bugprone-*,clang-diagnostic-error", False),
+            ("*,-clang-diagnostic-unused-variable", False),
+            ("*", False),
+        ):
+            with self.subTest(check_name=check_name):
+                self.assertEqual(names_compiler_warnings(check_name), expected)
+
+
+class TestNeedsStaticAnalyzer(unittest.TestCase):
+    def test_follows_the_order_of_patterns(self):
+        for check_name, expected in (
+            ("clang-analyzer-unix.Malloc", True),
+            ("-*,clang-analyzer-core.*", True),
+            ("*", True),
+            ("clang-*", True),
+            ("clang-analyzer-*,-clang-analyzer-alpha.*", True),
+            ("*,-clang-analyzer-*", False),
+            ("*,-clang-*", False),
+            ("clang-analyzer-*,-*", False),
+            ("*,-clang-analyzer-*,clang-analyzer-unix.Malloc", True),
+            (" bugprone-* , - clang-analyzer-* ", False),
+            ("bugprone-argument-comment", False),
+            ("clang-diagnostic-lifetime-safety-*", False),
+            ("", False),
+        ):
+            with self.subTest(check_name=check_name):
+                self.assertEqual(needs_static_analyzer(check_name), expected)
+
+    def test_daily_timings_glob_keeps_every_project(self):
+        # .github/workflows/daily-check-timings.yaml
+        self.assertFalse(
+            needs_static_analyzer(
+                "*,-clang-analyzer-*,-bugprone-unchecked-optional-access,"
+                "-abseil-unchecked-statusor-access"
+            )
+        )
 
 
 class TestRunClangTidy(unittest.TestCase):
@@ -221,7 +297,43 @@ class TestRunClangTidy(unittest.TestCase):
             self.assertIn("/bin/clang-tidy", args)
             self.assertIn("-checks=-*,bugprone-*", args)
             self.assertIn("-quiet", args)
+            self.assertIn("-allow-enabling-alpha-checkers", args)
             self.assertNotIn("/src", " ".join(args))
+
+    def _run(self, mock_popen, lines):
+        mock_popen.return_value = self._make_mock_proc(lines)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            log_file = os.path.join(tmp_dir, "test.log")
+            started = run_clang_tidy(
+                "/bin/clang-tidy",
+                "/script/run-clang-tidy.py",
+                "/build",
+                "bugprone-argument-coment",
+                "/src",
+                None,
+                log_file,
+                os.path.join(tmp_dir, "progress.log"),
+                None,
+            )
+            with open(log_file) as f:
+                return started, f.read()
+
+    @patch("testers.analyze.subprocess.Popen")
+    def test_reports_that_clang_tidy_ran(self, mock_popen):
+        started, _log = self._run(
+            mock_popen,
+            ["[1/1] clang-tidy a.cpp\n", "a.cpp:1:1: warning: w [check]\n"],
+        )
+        self.assertTrue(started)
+
+    @patch("testers.analyze.subprocess.Popen")
+    def test_reports_that_clang_tidy_did_not_start(self, mock_popen):
+        # What run-clang-tidy prints for a misspelled check name.
+        started, log = self._run(
+            mock_popen, ["No checks enabled.\n", "Unable to run clang-tidy.\n"]
+        )
+        self.assertFalse(started)
+        self.assertIn("No checks enabled.", log)
 
     @patch.dict(os.environ, {"CTIT_JOBS": "32"})
     @patch("testers.analyze.subprocess.Popen")
@@ -386,7 +498,8 @@ class TestAnalyzeProject(unittest.TestCase):
             name="cppcheck", url="https://example.com/p.git", commit="abc"
         )
         config = AnalysisConfig(name="cppcheck")
-        analyze_project(
+        mock_tidy.return_value = False
+        started = analyze_project(
             project,
             config,
             "/work/cppcheck",
@@ -398,6 +511,7 @@ class TestAnalyzeProject(unittest.TestCase):
         )
 
         mock_tidy.assert_called_once()
+        self.assertFalse(started)
 
 
 class TestFindRunTidyScript(unittest.TestCase):
@@ -470,6 +584,74 @@ class TestAnalyze(unittest.TestCase):
             self.assertEqual(mock_analyze.call_count, 2)
             self.assertTrue(os.path.isdir(log_dir))
 
+    def _analyzed(self, check_name):
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            patch("testers.analyze.load_projects") as mock_load,
+            patch("testers.analyze.get_analysis_configs") as mock_configs,
+            patch("testers.analyze.analyze_project", return_value=True) as mock_run,
+        ):
+            ct_bin = os.path.join(tmp_dir, "clang-tidy")
+            script = os.path.join(tmp_dir, "run-clang-tidy.py")
+            for path in (ct_bin, script):
+                with open(path, "w") as f:
+                    f.write("")
+            mock_load.return_value = [
+                Project(name="heavy", url="u", commit="c"),
+                Project(name="light", url="u", commit="c"),
+            ]
+            mock_configs.return_value = {
+                "heavy": AnalysisConfig(name="heavy", static_analyzer=False)
+            }
+            analyze(
+                check_name=check_name,
+                clang_tidy_bin=ct_bin,
+                run_tidy_script=script,
+                log_dir=os.path.join(tmp_dir, "logs"),
+            )
+            return [call.args[0].name for call in mock_run.call_args_list]
+
+    def test_skips_projects_excluded_from_the_static_analyzer(self):
+        self.assertEqual(self._analyzed("clang-analyzer-unix.Malloc"), ["light"])
+        self.assertEqual(self._analyzed("bugprone-*,clang-analyzer-*"), ["light"])
+
+    def test_excluded_projects_still_run_other_checks(self):
+        self.assertEqual(
+            self._analyzed("bugprone-argument-comment"), ["heavy", "light"]
+        )
+        self.assertEqual(self._analyzed("*,-clang-analyzer-*"), ["heavy", "light"])
+
+    @patch("testers.analyze.analyze_project", return_value=False)
+    @patch("testers.analyze.load_projects")
+    def test_stops_when_clang_tidy_does_not_start(self, mock_load, mock_analyze):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            ct_bin = os.path.join(tmp_dir, "clang-tidy")
+            script = os.path.join(tmp_dir, "run-clang-tidy.py")
+            for path in (ct_bin, script):
+                with open(path, "w") as f:
+                    f.write("")
+            mock_load.return_value = [
+                Project(name="a", url="u", commit="c"),
+                Project(name="b", url="u", commit="c"),
+            ]
+            log_dir = os.path.join(tmp_dir, "logs")
+            os.makedirs(log_dir)
+            with open(os.path.join(log_dir, "a.log"), "w") as f:
+                f.write("No checks enabled.\nUnable to run clang-tidy.\n")
+
+            stderr = io.StringIO()
+            with redirect_stderr(stderr), self.assertRaises(SystemExit) as ctx:
+                analyze(
+                    check_name="bugprone-argument-coment",
+                    clang_tidy_bin=ct_bin,
+                    run_tidy_script=script,
+                    log_dir=log_dir,
+                )
+
+        self.assertEqual(ctx.exception.code, 1)
+        self.assertEqual(mock_analyze.call_count, 1)
+        self.assertIn("No checks enabled.", stderr.getvalue())
+
 
 class TestGetAnalysisConfigs(unittest.TestCase):
     def test_discovers_cppcheck(self):
@@ -484,6 +666,11 @@ class TestGetAnalysisConfigs(unittest.TestCase):
         self.assertEqual(cfg.cmake_source_subdir, "llvm")
         self.assertTrue(len(cfg.build_targets) > 0)
         self.assertIsNotNone(cfg.file_regex)
+
+    def test_llvm_project_skips_the_static_analyzer(self):
+        configs = get_analysis_configs()
+        self.assertFalse(configs["llvm-project"].static_analyzer)
+        self.assertTrue(configs["cppcheck"].static_analyzer)
 
     def test_unknown_project_not_present(self):
         configs = get_analysis_configs()
