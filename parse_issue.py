@@ -4,6 +4,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
+from testers.toolchain import NAME_RE
 from testers.analyze import (
     ANALYZER_PREFIX,
     needs_static_analyzer,
@@ -17,6 +18,7 @@ class ParseResult:
     check_name: str
     tidy_config: str
     compare_baseline: bool = False
+    profile: str = ""
     static_analyzer: bool = False
 
 
@@ -38,6 +40,19 @@ def _analyzer_option(check_name: str, key: str, value: str) -> tuple[str, str]:
 
 def _looks_like_pr_link(token: str) -> bool:
     return "://" in token or token.startswith("github.com/")
+
+
+def _parse_profile(lines: list[str]) -> str:
+    """Read the optional '/profile NAME' line."""
+    commands = [line.split() for line in lines if line.split()[0] == "/profile"]
+    if not commands:
+        return ""
+    if len(commands) > 1:
+        raise ValueError("Only one /profile line is allowed")
+    args = commands[0][1:]
+    if len(args) != 1 or not NAME_RE.fullmatch(args[0]):
+        raise ValueError("Use '/profile NAME', for example '/profile libcxx-21'")
+    return args[0]
 
 
 def parse_body(body: str) -> ParseResult:
@@ -65,7 +80,7 @@ def parse_body(body: str) -> ParseResult:
     # Parse options [OPTION_NAME]: [VALUE]
     check_options: dict[str, str] = {}
     for line in lines[1:]:
-        if ":" not in line:
+        if ":" not in line or line.split()[0] == "/profile":
             continue
 
         key_raw, value_raw = line.split(":", 1)
@@ -100,6 +115,7 @@ def parse_body(body: str) -> ParseResult:
         # A Clang PR changes warnings that already fire, so show what changed.
         compare_baseline=bool(pr_link)
         and ("/baseline" in lines[1:] or names_compiler_warnings(check_name)),
+        profile=_parse_profile(lines[1:]),
         static_analyzer=needs_static_analyzer(check_name),
     )
 
@@ -120,6 +136,7 @@ def main() -> None:
             f.write(f"CHECK_NAME<<EOF\n{result.check_name}\nEOF\n")
             f.write(f"TIDY_CONFIG<<EOF\n{result.tidy_config}\nEOF\n")
             f.write(f"COMPARE_BASELINE={str(result.compare_baseline).lower()}\n")
+            f.write(f"PROFILE={result.profile}\n")
             f.write(
                 f"CTIT_STATIC_ANALYZER={'ON' if result.static_analyzer else 'OFF'}\n"
             )

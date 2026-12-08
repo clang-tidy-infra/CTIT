@@ -1,0 +1,8 @@
+{
+  "name": "libcxx-24",
+  "stdlib": "libc++",
+  "cc": "/usr/bin/clang-22",
+  "cxx": "/usr/bin/clang++-22",
+  "include_dir": "/opt/ctit/libcxx-24/include/c++/v1",
+  "library_dir": "/opt/ctit/libcxx-24/lib"
+}
