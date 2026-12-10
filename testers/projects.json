@@ -4,7 +4,7 @@
       "url": "https://github.com/danmar/cppcheck.git",
       "commit": "1e79f7ffa1de4b9dc34cd96080f7d78c925d19b0",
       "cmake_flags": ["-DBUILD_TESTS=ON", "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON"],
-      "build_targets": ["cppcheck-core"]
+      "build_targets": ["cmake_object_order_depends_target_cppcheck-core"]
     },
     "llvm-project": {
       "url": "https://github.com/llvm/llvm-project.git",
@@ -28,13 +28,21 @@
         "-DLLVM_INCLUDE_TESTS=OFF"
       ],
       "build_targets": [
-        "clang",
+        "clang-tablegen-targets",
+        "intrinsics_gen",
         "clangAnalysisFlowSensitiveResources",
-        "clang-nvlink-wrapper",
-        "clang-sycl-linker",
-        "clang-installapi",
-        "clang-scan-deps",
-        "clang-linker-wrapper"
+        "analysis_gen",
+        "acc_gen",
+        "target_parser_gen",
+        "ClangAttrDocTable",
+        "Opcodes",
+        "ClangOpenCLBuiltinsImpl",
+        "tools/clang/lib/Basic/VCSVersion.inc",
+        "InstallAPIDriverOptions",
+        "LinkerWrapperOpts",
+        "NVLinkWrapperOpts",
+        "ScanDepsOptsTableGen",
+        "SYCLLinkerOpts"
       ],
       "file_regex": "clang/(?!.*clang-fuzzer/).*(?<!\\.S)$",
       "static_analyzer": false
@@ -78,7 +86,7 @@
         "-DCURL_ENABLE_SSL=OFF",
         "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON"
       ],
-      "build_targets": ["curl"],
+      "build_targets": ["src/tool_hugehelp.c"],
       "file_regex": "(?!(?:build/)?tests/.*\\.c$).*"
     },
     "stdexec": {
@@ -299,7 +307,7 @@
       "url": "https://github.com/google/flatbuffers.git",
       "commit": "03fffb25e2d777462b719cb4964249c30b19d58f",
       "cmake_flags": ["-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON"],
-      "build_targets": ["flattests"]
+      "build_targets": ["cmake_object_order_depends_target_flattests"]
     },
     "libzmq": {
       "url": "https://github.com/zeromq/libzmq.git",
