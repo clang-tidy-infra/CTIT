@@ -18,6 +18,16 @@ def _run(cmd: list[str]) -> str:
     ).stdout
 
 
+def has_commit(dest_dir: str, commit: str) -> bool:
+    """Whether the clone already has the commit, e.g. restored from a cache."""
+    result = subprocess.run(
+        ["git", "-C", dest_dir, "cat-file", "-e", f"{commit}^{{commit}}"],
+        capture_output=True,
+        check=False,
+    )
+    return result.returncode == 0
+
+
 def clone_project(
     name: str,
     url: str,
@@ -39,7 +49,10 @@ def clone_project(
             + sparse_checkout
         )
 
-    output += _run(["git", "-C", dest_dir, "fetch", "--depth", "1", "origin", commit])
+    if not has_commit(dest_dir, commit):
+        output += _run(
+            ["git", "-C", dest_dir, "fetch", "--depth", "1", "origin", commit]
+        )
     output += _run(
         ["git", "-C", dest_dir, "-c", "advice.detachedHead=false", "checkout", commit]
     )
