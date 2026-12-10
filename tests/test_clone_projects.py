@@ -48,6 +48,53 @@ class TestCloneProject(unittest.TestCase):
         )
         self.assertEqual(mock_run.call_count, 3)
 
+    @patch("testers.clone_projects.subprocess.run")
+    @patch("testers.clone_projects.os.path.isdir", return_value=False)
+    def test_sparse_checkout_filters_blobs(self, mock_isdir, mock_run):
+        clone_project(
+            "proj",
+            "https://example.com/proj.git",
+            "abc123",
+            "/dest/proj",
+            ["/src/", "!/src/test/"],
+        )
+        self.assertEqual(
+            [call.args[0] for call in mock_run.call_args_list],
+            [
+                [
+                    "git",
+                    "clone",
+                    "--depth",
+                    "1",
+                    "--no-checkout",
+                    "--filter=blob:none",
+                    "https://example.com/proj.git",
+                    "/dest/proj",
+                ],
+                [
+                    "git",
+                    "-C",
+                    "/dest/proj",
+                    "sparse-checkout",
+                    "set",
+                    "--no-cone",
+                    "/src/",
+                    "!/src/test/",
+                ],
+                [
+                    "git",
+                    "-C",
+                    "/dest/proj",
+                    "fetch",
+                    "--depth",
+                    "1",
+                    "origin",
+                    "abc123",
+                ],
+                ["git", "-C", "/dest/proj", "checkout", "abc123"],
+            ],
+        )
+
 
 class TestCloneProjects(unittest.TestCase):
     @patch("testers.clone_projects.clone_project")
@@ -56,7 +103,11 @@ class TestCloneProjects(unittest.TestCase):
             config = {
                 "projects": {
                     "a": {"url": "https://example.com/a.git", "commit": "aaa"},
-                    "b": {"url": "https://example.com/b.git", "commit": "bbb"},
+                    "b": {
+                        "url": "https://example.com/b.git",
+                        "commit": "bbb",
+                        "sparse_checkout": ["/src/"],
+                    },
                 }
             }
             config_path = os.path.join(tmp_dir, "projects.json")
@@ -69,10 +120,18 @@ class TestCloneProjects(unittest.TestCase):
             self.assertTrue(os.path.isdir(work_dir))
             self.assertEqual(mock_clone.call_count, 2)
             mock_clone.assert_any_call(
-                "a", "https://example.com/a.git", "aaa", os.path.join(work_dir, "a")
+                "a",
+                "https://example.com/a.git",
+                "aaa",
+                os.path.join(work_dir, "a"),
+                [],
             )
             mock_clone.assert_any_call(
-                "b", "https://example.com/b.git", "bbb", os.path.join(work_dir, "b")
+                "b",
+                "https://example.com/b.git",
+                "bbb",
+                os.path.join(work_dir, "b"),
+                ["/src/"],
             )
 
     @patch("testers.clone_projects.clone_project")

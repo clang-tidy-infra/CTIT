@@ -7,11 +7,24 @@ import subprocess
 from testers.config import load_projects
 
 
-def clone_project(name: str, url: str, commit: str, dest_dir: str) -> None:
+def clone_project(
+    name: str,
+    url: str,
+    commit: str,
+    dest_dir: str,
+    sparse_checkout: list[str] | None = None,
+) -> None:
     """Shallow-clone a project and checkout a specific commit."""
     if not os.path.isdir(dest_dir):
+        clone = ["git", "clone", "--depth", "1", "--no-checkout"]
+        if sparse_checkout:
+            clone.append("--filter=blob:none")
+        subprocess.run([*clone, url, dest_dir], check=True)
+
+    if sparse_checkout:
         subprocess.run(
-            ["git", "clone", "--depth", "1", "--no-checkout", url, dest_dir],
+            ["git", "-C", dest_dir, "sparse-checkout", "set", "--no-cone"]
+            + sparse_checkout,
             check=True,
         )
 
@@ -31,4 +44,10 @@ def clone_projects(work_dir: str, config_path: str) -> None:
 
     for project in projects:
         dest_dir = os.path.join(work_dir, project.name)
-        clone_project(project.name, project.url, project.commit, dest_dir)
+        clone_project(
+            project.name,
+            project.url,
+            project.commit,
+            dest_dir,
+            project.sparse_checkout,
+        )
