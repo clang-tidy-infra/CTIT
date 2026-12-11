@@ -5,13 +5,16 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from testers.clone_projects import clone_project, clone_projects
+from testers.clone_projects import clone_project, clone_projects, has_commit
 
 
 class TestCloneProject(unittest.TestCase):
+    @patch("testers.clone_projects.has_commit", return_value=False)
     @patch("testers.clone_projects.subprocess.run")
     @patch("testers.clone_projects.os.path.isdir", return_value=True)
-    def test_only_fetches_and_checks_out_when_dir_exists(self, mock_isdir, mock_run):
+    def test_only_fetches_and_checks_out_when_dir_exists(
+        self, mock_isdir, mock_run, mock_has_commit
+    ):
         mock_run.return_value.stdout = "out\n"
         output = clone_project(
             "proj", "https://example.com/proj.git", "abc123", "/dest/proj"
@@ -42,9 +45,12 @@ class TestCloneProject(unittest.TestCase):
         )
         self.assertEqual(output, "out\nout\n")
 
+    @patch("testers.clone_projects.has_commit", return_value=False)
     @patch("testers.clone_projects.subprocess.run")
     @patch("testers.clone_projects.os.path.isdir", return_value=False)
-    def test_clones_fetches_and_checks_out_when_dir_missing(self, mock_isdir, mock_run):
+    def test_clones_fetches_and_checks_out_when_dir_missing(
+        self, mock_isdir, mock_run, mock_has_commit
+    ):
         mock_run.return_value.stdout = ""
         clone_project("proj", "https://example.com/proj.git", "abc123", "/dest/proj")
         self.assertEqual(
@@ -81,9 +87,10 @@ class TestCloneProject(unittest.TestCase):
             ],
         )
 
+    @patch("testers.clone_projects.has_commit", return_value=False)
     @patch("testers.clone_projects.subprocess.run")
     @patch("testers.clone_projects.os.path.isdir", return_value=False)
-    def test_sparse_checkout_filters_blobs(self, mock_isdir, mock_run):
+    def test_sparse_checkout_filters_blobs(self, mock_isdir, mock_run, mock_has_commit):
         mock_run.return_value.stdout = ""
         clone_project(
             "proj",
@@ -136,6 +143,59 @@ class TestCloneProject(unittest.TestCase):
                 ],
             ],
         )
+
+    @patch("testers.clone_projects.has_commit", return_value=True)
+    @patch("testers.clone_projects.subprocess.run")
+    @patch("testers.clone_projects.os.path.isdir", return_value=True)
+    def test_skips_fetch_when_commit_exists(
+        self, mock_isdir, mock_run, mock_has_commit
+    ):
+        mock_run.return_value.stdout = ""
+        clone_project("proj", "https://example.com/proj.git", "abc123", "/dest/proj")
+        mock_has_commit.assert_called_once_with("/dest/proj", "abc123")
+        self.assertEqual(
+            [call.args[0] for call in mock_run.call_args_list],
+            [
+                [
+                    "git",
+                    "-C",
+                    "/dest/proj",
+                    "-c",
+                    "advice.detachedHead=false",
+                    "checkout",
+                    "abc123",
+                ]
+            ],
+        )
+
+
+class TestHasCommit(unittest.TestCase):
+    def test_finds_only_commits_in_the_clone(self):
+        with tempfile.TemporaryDirectory() as repo:
+
+            def git(*args):
+                return subprocess.run(
+                    ["git", "-C", repo, *args],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+
+            git("init", "-q")
+            git(
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "c",
+            )
+            self.assertTrue(has_commit(repo, git("rev-parse", "HEAD")))
+            self.assertFalse(has_commit(repo, "0" * 40))
+            self.assertFalse(has_commit(os.path.join(repo, "missing"), "0" * 40))
 
 
 class TestCloneProjects(unittest.TestCase):
