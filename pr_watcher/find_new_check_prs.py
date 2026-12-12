@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Find llvm-project pull requests that add a clang-tidy check or analyzer checker."""
+"""Find llvm-project pull requests that add a clang-tidy check or analyzer checker.
+
+With ``--include-bugfixes``, also find pull requests that only fix existing
+clang-tidy checks; see ``pr_watcher.bugfix_prs``.
+"""
 
 from __future__ import annotations
 
@@ -13,12 +17,19 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, TypeAlias
 
-from crash_detection.select_modified_checks import Registration, parse_registrations
+from crash_detection.select_modified_checks import (
+    Registration,
+    check_resolver,
+    parse_registrations,
+)
 from pr_watcher.analyzer_checkers import new_analyzer_checkers, skip_reason
+from pr_watcher.bugfix_prs import Ineligible, Resolver, changed_checks, ci_problem
 from pr_watcher.github_api import GitHubClient, GitHubError
 from testers.analyze import ANALYZER_PREFIX
 
 LLVM_REPO = "llvm/llvm-project"
+LLVM_BRANCH = "main"
+LLVM_DIR = "llvm-project"
 DEFAULT_SINCE_HOURS = 24
 OUTPUT_FILE = "new-check-prs.json"
 
@@ -56,7 +67,7 @@ PullFile: TypeAlias = dict[str, Any]  # one entry of GET /pulls/{n}/files
 
 @dataclass(frozen=True)
 class CheckTarget:
-    """One analysis to trigger: a pull request paired with one new check."""
+    """One analysis to trigger: a pull request paired with one check it adds or fixes."""
 
     pr_number: int
     pr_url: str
@@ -65,6 +76,7 @@ class CheckTarget:
     head_sha: str
     check_name: CheckName
     language: str  # "cpp" or "c", mapped to the CTIT trigger label
+    bugfix: bool = False  # an existing check, compared against unpatched LLVM
 
 
 def added_patch_blocks(patch: str) -> list[str]:
@@ -224,11 +236,77 @@ def search_recent_prs(
     return prs
 
 
-def collect_targets(
-    client: GitHubClient, repo: str, since: str, include_drafts: bool
+def _target(
+    pull: dict[str, Any],
+    repo: str,
+    head_sha: str,
+    check_name: CheckName,
+    language: str,
+    bugfix: bool = False,
+) -> CheckTarget:
+    number: int = pull["number"]
+    return CheckTarget(
+        pr_number=number,
+        pr_url=f"https://github.com/{repo}/pull/{number}",
+        pr_title=pull["title"],
+        updated_at=pull["updated_at"],
+        head_sha=head_sha,
+        check_name=check_name,
+        language=language,
+        bugfix=bugfix,
+    )
+
+
+def bugfix_targets(
+    client: GitHubClient,
+    repo: str,
+    pull: dict[str, Any],
+    files: list[PullFile],
+    resolve: Resolver,
 ) -> list[CheckTarget]:
-    """Turn recently active PRs into one target per new check or checker."""
+    """Turn a PR that only fixes existing checks into one target per check.
+
+    A failed request costs only this PR its run, never the new-check targets.
+    """
+    number: int = pull["number"]
+    try:
+        checks: set[CheckName] = changed_checks(files, resolve)
+        # The search result carries neither the base branch nor the head revision.
+        details: dict[str, Any] = client.get(f"repos/{repo}/pulls/{number}")
+        if details["base"]["ref"] != LLVM_BRANCH:
+            raise Ineligible(f"targets {details['base']['ref']}")
+        head_sha: str = details["head"]["sha"]
+        problem: str | None = ci_problem(
+            client.paginate(
+                f"repos/{repo}/commits/{head_sha}/check-runs", items_key="check_runs"
+            )
+        )
+        if problem:
+            raise Ineligible(problem)
+    except (Ineligible, GitHubError) as error:
+        print(f"PR #{number}: not testing as a bugfix: {error}")
+        return []
+    return [
+        _target(pull, repo, head_sha, name, check_language(files, name), bugfix=True)
+        for name in sorted(checks)
+    ]
+
+
+def collect_targets(
+    client: GitHubClient,
+    repo: str,
+    since: str,
+    include_drafts: bool,
+    resolve: Resolver | None = None,
+) -> list[CheckTarget]:
+    """Turn recently active PRs into one target per new check or checker.
+
+    With *resolve*, PRs that only fix existing checks add one target per
+    changed check. Those come last, so they cannot crowd new checks out of
+    the nightly limit.
+    """
     targets: list[CheckTarget] = []
+    bugfixes: list[CheckTarget] = []
     for pull in search_recent_prs(client, repo, since, include_drafts):
         number: int = pull["number"]
         files: list[PullFile] = client.paginate(f"repos/{repo}/pulls/{number}/files")
@@ -242,23 +320,17 @@ def collect_targets(
                 continue
             languages[f"{ANALYZER_PREFIX}{name}"] = language
         if not languages:
+            if resolve:
+                bugfixes += bugfix_targets(client, repo, pull, files, resolve)
             continue
         # Only PRs that survived the filter cost this extra request; the search
         # result carries no head revision.
         head_sha: str = client.get(f"repos/{repo}/pulls/{number}")["head"]["sha"]
-        for check_name in sorted(languages):
-            targets.append(
-                CheckTarget(
-                    pr_number=number,
-                    pr_url=f"https://github.com/{repo}/pull/{number}",
-                    pr_title=pull["title"],
-                    updated_at=pull["updated_at"],
-                    head_sha=head_sha,
-                    check_name=check_name,
-                    language=languages[check_name],
-                )
-            )
-    return targets
+        targets += [
+            _target(pull, repo, head_sha, name, languages[name])
+            for name in sorted(languages)
+        ]
+    return targets + bugfixes
 
 
 def write_targets(targets: list[CheckTarget], output: str) -> None:
@@ -284,6 +356,16 @@ def main() -> None:
         help="Also consider draft pull requests",
     )
     parser.add_argument(
+        "--include-bugfixes",
+        action="store_true",
+        help="Also test PRs that only fix existing clang-tidy checks",
+    )
+    parser.add_argument(
+        "--llvm-dir",
+        default=LLVM_DIR,
+        help=f"LLVM checkout that maps sources to checks (default: {LLVM_DIR})",
+    )
+    parser.add_argument(
         "--output",
         default=OUTPUT_FILE,
         help=f"File to write the targets to (default: {OUTPUT_FILE})",
@@ -295,24 +377,33 @@ def main() -> None:
         print("Error: GITHUB_TOKEN is not set", file=sys.stderr)
         sys.exit(1)
 
+    resolve: Resolver | None = None
+    if args.include_bugfixes:
+        try:
+            resolve = check_resolver(args.llvm_dir, "HEAD")
+        except (OSError, RuntimeError) as error:
+            print(f"Error: {error}", file=sys.stderr)
+            sys.exit(1)
+
     since: str = since_timestamp(args.since_hours)
     print(
         f"Searching {args.repo} for clang-tidy and analyzer PRs updated since {since}"
     )
     try:
         targets: list[CheckTarget] = collect_targets(
-            GitHubClient(token), args.repo, since, args.include_drafts
+            GitHubClient(token), args.repo, since, args.include_drafts, resolve
         )
     except GitHubError as error:
         print(f"Error: {error}", file=sys.stderr)
         sys.exit(1)
 
     for target in targets:
+        verb: str = "fixes" if target.bugfix else "adds"
         print(
-            f"PR #{target.pr_number} adds {target.check_name} "
+            f"PR #{target.pr_number} {verb} {target.check_name} "
             f"({target.language}) at {target.head_sha[:12]} - {target.pr_title}"
         )
-    print(f"Found {len(targets)} new check(s)")
+    print(f"Found {len(targets)} check(s) to test")
 
     try:
         write_targets(targets, args.output)

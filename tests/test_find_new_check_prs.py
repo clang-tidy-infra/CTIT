@@ -11,6 +11,13 @@ from pr_watcher.find_new_check_prs import (
     new_check_names,
     search_recent_prs,
 )
+from pr_watcher.github_api import GitHubError
+from tests.test_bugfix_prs import (
+    AWAITING_APPROVAL,
+    PASSED_CI,
+    pull_file,
+    resolve,
+)
 from tests.test_analyzer_checkers import (
     FSETPOS_DOCS_PATCH,
     FSETPOS_TD_PATCH,
@@ -259,10 +266,12 @@ class TestSearchRecentPrs(unittest.TestCase):
 
 
 class FakePullClient:
-    """Serves one search hit per PR, its files and its head revision."""
+    """Serves one search hit per PR, its files, head revision and CI results."""
 
-    def __init__(self, files_by_pr):
+    def __init__(self, files_by_pr, check_runs=PASSED_CI, base_ref="main"):
         self.files_by_pr = files_by_pr
+        self.check_runs = check_runs
+        self.base_ref = base_ref
         self.gets = []
 
     def paginate(self, path, params=None, items_key=None):
@@ -271,18 +280,35 @@ class FakePullClient:
                 {"number": number, "title": f"PR {number}", "updated_at": "now"}
                 for number in self.files_by_pr
             ]
+        if path.endswith("/check-runs"):
+            if isinstance(self.check_runs, Exception):
+                raise self.check_runs
+            return self.check_runs
         number = int(path.split("/")[-2])
         return self.files_by_pr[number]
 
     def get(self, path, params=None):
         self.gets.append(path)
-        return {"head": {"sha": f"sha{path.split('/')[-1]}"}}
+        return {
+            "head": {"sha": f"sha{path.split('/')[-1]}"},
+            "base": {"ref": self.base_ref},
+        }
+
+
+# The files of llvm/llvm-project#237924, which fixes misc-include-cleaner.
+BUGFIX_FILES = [
+    pull_file(f"{TIDY_ROOT}/misc/IncludeCleanerCheck.cpp"),
+    pull_file("clang-tools-extra/docs/ReleaseNotes.md"),
+    pull_file(f"{TESTS_ROOT}/misc/include-cleaner.cpp"),
+]
 
 
 class TestCollectTargets(unittest.TestCase):
-    def _collect(self, client):
+    def _collect(self, client, resolver=None):
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            targets = collect_targets(client, "llvm/llvm-project", "since", False)
+            targets = collect_targets(
+                client, "llvm/llvm-project", "since", False, resolver
+            )
         return targets, output.getvalue()
 
     def test_adds_analyzer_checker_target(self):
@@ -306,6 +332,64 @@ class TestCollectTargets(unittest.TestCase):
             "skipping alpha.webkit.NoDeleteChecker: the corpus has no webkit code",
             output,
         )
+
+    def test_adds_bugfix_target(self):
+        targets, _ = self._collect(FakePullClient({237924: BUGFIX_FILES}), resolve)
+        self.assertEqual(
+            [(t.check_name, t.bugfix, t.head_sha, t.language) for t in targets],
+            [("misc-include-cleaner", True, "sha237924", "cpp")],
+        )
+
+    def test_new_check_targets_are_not_bugfixes(self):
+        client = FakePullClient({181570: _new_check_pr_files()})
+        targets, _ = self._collect(client, resolve)
+        self.assertEqual(
+            [(t.check_name, t.bugfix) for t in targets],
+            [("bugprone-smart-ptr-initialization", False)],
+        )
+
+    def test_ignores_bugfixes_unless_asked(self):
+        client = FakePullClient({237924: BUGFIX_FILES})
+        targets, _ = self._collect(client)
+        self.assertEqual(targets, [])
+        self.assertEqual(client.gets, [])
+
+    def test_puts_bugfixes_after_new_checks(self):
+        # Search order puts the bugfix first; the nightly limit must not.
+        client = FakePullClient({237924: BUGFIX_FILES, 181570: _new_check_pr_files()})
+        targets, _ = self._collect(client, resolve)
+        self.assertEqual(
+            [t.pr_number for t in targets],
+            [181570, 237924],
+        )
+
+    def test_logs_why_a_pull_request_is_not_a_bugfix(self):
+        files = [*BUGFIX_FILES, pull_file(f"{TIDY_ROOT}/utils/Matchers.h")]
+        targets, output = self._collect(FakePullClient({246912: files}), resolve)
+        self.assertEqual(targets, [])
+        self.assertIn("PR #246912: not testing as a bugfix: changes", output)
+        self.assertIn("utils/Matchers.h", output)
+
+    def test_waits_for_llvm_ci(self):
+        client = FakePullClient({237924: BUGFIX_FILES}, check_runs=AWAITING_APPROVAL)
+        targets, output = self._collect(client, resolve)
+        self.assertEqual(targets, [])
+        self.assertIn("LLVM CI has not run Build and Test Linux", output)
+
+    def test_skips_bugfixes_to_release_branches(self):
+        client = FakePullClient({236390: BUGFIX_FILES}, base_ref="release/23.x")
+        targets, output = self._collect(client, resolve)
+        self.assertEqual(targets, [])
+        self.assertIn("targets release/23.x", output)
+
+    def test_a_failed_bugfix_lookup_spares_the_new_checks(self):
+        client = FakePullClient(
+            {237924: BUGFIX_FILES, 181570: _new_check_pr_files()},
+            check_runs=GitHubError("boom"),
+        )
+        targets, output = self._collect(client, resolve)
+        self.assertEqual([t.pr_number for t in targets], [181570])
+        self.assertIn("PR #237924: not testing as a bugfix: boom", output)
 
 
 if __name__ == "__main__":

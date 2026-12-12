@@ -1,5 +1,6 @@
 import unittest
 
+from parse_issue import parse_body
 from pr_watcher.find_new_check_prs import CheckTarget
 from pr_watcher.github_api import GitHubError
 from pr_watcher.sync_issues import (
@@ -28,6 +29,7 @@ def _target(
     check_name="bugprone-smart-ptr-initialization",
     head_sha=HEAD,
     language="cpp",
+    bugfix=False,
 ):
     return CheckTarget(
         pr_number=pr_number,
@@ -37,6 +39,7 @@ def _target(
         head_sha=head_sha,
         check_name=check_name,
         language=language,
+        bugfix=bugfix,
     )
 
 
@@ -303,6 +306,36 @@ class TestApplyActions(unittest.TestCase):
         )
         self.assertEqual(client.payloads[1], {"labels": ["test-c"]})
 
+    def test_new_check_issue_runs_the_check_alone(self):
+        client = FlakyClient()
+        apply_actions(client, "org/repo", [Action(CREATE, _target(), "new")])
+        issue = client.payloads[0]
+        self.assertEqual(issue["title"], "[Test] bugprone-smart-ptr-initialization")
+        self.assertFalse(parse_body(issue["body"]).compare_baseline)
+
+    def test_bugfix_issue_asks_for_a_baseline(self):
+        client = FlakyClient()
+        target = _target(
+            pr_number=237924, check_name="misc-include-cleaner", bugfix=True
+        )
+        apply_actions(client, "org/repo", [Action(CREATE, target, "new")])
+        issue = client.payloads[0]
+        self.assertEqual(issue["title"], "[Bugfix] misc-include-cleaner")
+        self.assertEqual(client.payloads[1], {"labels": ["test-cpp"]})
+
+        # check-tester reads the body on every run, /redo included.
+        parsed = parse_body(issue["body"])
+        self.assertTrue(parsed.compare_baseline)
+        self.assertEqual(parsed.check_name, "misc-include-cleaner")
+        self.assertEqual(parsed.tidy_config, "")
+
+        # The watcher finds the issue again and reads the tested revision back.
+        ref = parse_issue_ref({"number": 90, **issue})
+        self.assertEqual(
+            (ref.pr_number, ref.check_name), (237924, "misc-include-cleaner")
+        )
+        self.assertEqual(read_issue_state(ref, [], "").tested_sha, HEAD)
+
     def test_redo_failure_is_recorded(self):
         applied = apply_actions(
             FlakyClient(fail_indexes={0}),
@@ -323,6 +356,17 @@ class TestFormatSummary(unittest.TestCase):
         self.assertIn("`bugprone-smart-ptr-initialization`", summary)
         self.assertIn("#42", summary)
         self.assertIn("**Triggered 1 of 1 candidate run(s).**", summary)
+
+    def test_marks_bugfix_rows(self):
+        actions = [
+            Action(CREATE, _target(), "new", 42),
+            Action(
+                CREATE, _target(check_name="misc-include-cleaner", bugfix=True), "new"
+            ),
+        ]
+        summary = format_summary(actions, "2026-09-13T00:00:00Z")
+        self.assertIn("| `bugprone-smart-ptr-initialization` | create |", summary)
+        self.assertIn("| `misc-include-cleaner` (bugfix) | create |", summary)
 
     def test_reports_an_empty_night(self):
         summary = format_summary([], "2026-09-13T00:00:00Z")
