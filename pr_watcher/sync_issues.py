@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Open or refresh CTIT integration-test issues for new clang-tidy check PRs."""
+"""Open or refresh CTIT integration-test issues for new-check and bugfix PRs."""
 
 from __future__ import annotations
 
@@ -236,9 +236,10 @@ def format_summary(actions: list[Action], since: str) -> str:
         issue: str = f"#{action.issue_number}" if action.issue_number else "-"
         # A failure reason is a server message and may contain a pipe.
         reason: str = action.reason.replace("|", "\\|").replace("\n", " ")
+        bugfix: str = " (bugfix)" if action.target.bugfix else ""
         lines.append(
             f"| [#{action.target.pr_number}]({action.target.pr_url}) "
-            f"| `{action.target.check_name}` | {action.kind} | {issue} "
+            f"| `{action.target.check_name}`{bugfix} | {action.kind} | {issue} "
             f"| {reason} |"
         )
     started: int = sum(1 for action in actions if action.kind not in {SKIP, FAILED})
@@ -288,13 +289,17 @@ def make_issue_probe(
 
 def create_issue(client: GitHubClient, repo: str, target: CheckTarget) -> int:
     """Open and label the issue so check-tester.yaml picks it up."""
+    kind: str = "Bugfix" if target.bugfix else "Test"
+    # A bugfix is compared with the check before the fix.
+    baseline: str = "/baseline\n" if target.bugfix else ""
     # parse_issue.py reads any later line with a colon as a check option.
     body: str = (
-        f"{target.pr_url} {target.check_name}\n\n{format_marker(target.head_sha)}\n"
+        f"{target.pr_url} {target.check_name}\n{baseline}\n"
+        f"{format_marker(target.head_sha)}\n"
     )
     issue: dict[str, Any] = client.post(
         f"repos/{repo}/issues",
-        {"title": f"[Test] {target.check_name}", "body": body},
+        {"title": f"[{kind}] {target.check_name}", "body": body},
     )
     number: int = issue["number"]
     add_label(client, repo, number, target.language)
