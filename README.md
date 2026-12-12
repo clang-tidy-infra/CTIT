@@ -107,12 +107,36 @@ VariableCase: camelBack
 Full logs, `issue.md`, and `report.md` are uploaded as the `ctit-logs` workflow
 artifact.
 
+### Automatic runs
+
+Twice a day, a watcher opens issues for non-draft `llvm/llvm-project` pull
+requests with activity in the last 24 hours, so most pull requests need no
+issue opened by hand:
+
+- A pull request that adds a check gets a `[Test] CHECK_NAME` issue.
+- A pull request that fixes existing checks gets a `[Bugfix] CHECK_NAME` issue
+  for each check it changes. These issues ask for `/baseline`, so the report
+  lists the diagnostics the fix adds or removes.
+
+A pull request counts as a bugfix when it targets `main`, passed
+`Build and Test Linux` in LLVM's CI, and, apart from tests and documentation,
+changes only the `*Check.cpp` and `*Check.h` files of existing checks. Changes
+to `utils/` or other shared code can affect any check, so open an issue by hand
+for those and name the checks to run.
+
+Automatic runs use the default options of each check. When a pull request gets
+new commits, the watcher comments `/redo` on its issue, at most once a day.
+Issues are closed once their pull request is merged or closed.
+
+To preview what the watcher would do, start **Actions** > **Nightly New Checks
+Analysis** > **Run workflow** with `dry_run` checked.
+
 ### Rerun or stop a run
 
 - To run again, for example after pushing new commits to the pull request,
   comment `/redo` on the issue.
-- To stop the nightly watcher from re-testing a pull request, remove the
-  `test-cpp` and `test-c` labels from its issue.
+- To stop the [nightly watcher](#automatic-runs) from re-testing a pull
+  request, remove the `test-cpp` and `test-c` labels from its issue.
 
 ### Manual runs from the Actions tab
 
