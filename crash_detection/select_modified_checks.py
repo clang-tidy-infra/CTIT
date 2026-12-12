@@ -9,6 +9,7 @@ import posixpath
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TypeAlias
 
@@ -202,6 +203,16 @@ def _checks_for_path(
     for class_name in _check_classes(repo, revision, path):
         check_names.update(checks_by_class.get((module, class_name), set()))
     return check_names
+
+
+def check_resolver(repo: str, revision: GitRev) -> Callable[[TidyPath], set[CheckName]]:
+    """Return a function that finds the checks implemented in a given file."""
+    checks_by_class: ChecksByClass = _checks_by_class(repo, revision)
+    if not checks_by_class:
+        raise RuntimeError(
+            f"no clang-tidy checks found in {repo}, is the submodule initialized?"
+        )
+    return lambda path: _checks_for_path(repo, revision, path, checks_by_class)
 
 
 def select_modified_checks(repo: str, base: GitRev, head: GitRev) -> SelectionResult:

@@ -5,6 +5,7 @@ import unittest
 
 from crash_detection.select_modified_checks import (
     SelectionResult,
+    check_resolver,
     format_ci_output,
     format_clang_tidy_checks,
     parse_registrations,
@@ -205,6 +206,26 @@ CheckFactories.registerCheck<LLVMHeaderGuardCheck>("llvm-header-guard");
                 result.changed_utils,
                 {f"{TIDY_ROOT}/utils/TypeTraits.cpp"},
             )
+
+    def test_check_resolver(self):
+        with tempfile.TemporaryDirectory() as root:
+            self._base_fixture(root)
+            resolve = check_resolver(root, "HEAD")
+
+            use_auto = f"{TIDY_ROOT}/modernize/UseAutoCheck"
+            self.assertEqual(resolve(f"{use_auto}.cpp"), {"modernize-use-auto"})
+            self.assertEqual(resolve(f"{use_auto}.h"), {"modernize-use-auto"})
+            self.assertEqual(resolve(f"{TIDY_ROOT}/utils/Helper.cpp"), set())
+            self.assertEqual(resolve("clang/lib/AST/Decl.cpp"), set())
+
+    def test_check_resolver_without_registrations(self):
+        with tempfile.TemporaryDirectory() as root:
+            fixture = GitFixture(root)
+            fixture.write("README.md", "")
+            fixture.commit("initial")
+
+            with self.assertRaises(RuntimeError):
+                check_resolver(root, "HEAD")
 
     def test_test_only_commit_selects_nothing(self):
         with tempfile.TemporaryDirectory() as root:
