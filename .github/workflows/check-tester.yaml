@@ -178,23 +178,30 @@ jobs:
       - name: Clone test projects
         run: ./ctit.py clone --work-dir test_projects
 
+      # Anyone can open an issue, so its body and every value parsed from it
+      # reach the shell only through variables, never through ${{ }}.
       - name: Extract analysis inputs from issue body
         env:
+          INPUT_PR_LINK: ${{ inputs.pr_link }}
+          INPUT_CHECK_NAME: ${{ inputs.check_name }}
+          INPUT_EXTRA_CONFIG: ${{ inputs.extra_config }}
+          INPUT_COMPARE_BASELINE: ${{ inputs.compare_baseline }}
           INPUT_PROFILE: ${{ inputs.profile }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             {
-              echo "${{ github.event.inputs.pr_link }} ${{ github.event.inputs.check_name }}"
-              echo "${{ github.event.inputs.extra_config }}"
-              if [ "${{ inputs.compare_baseline }}" = true ]; then
+              printf '%s %s\n' "$INPUT_PR_LINK" "$INPUT_CHECK_NAME"
+              printf '%s\n' "$INPUT_EXTRA_CONFIG"
+              if [ "$INPUT_COMPARE_BASELINE" = true ]; then
                 echo /baseline
               fi
               if [ -n "$INPUT_PROFILE" ]; then
                 echo "/profile $INPUT_PROFILE"
               fi
-            } | python3 parse_issue.py $GITHUB_ENV
+            } | python3 parse_issue.py "$GITHUB_ENV"
           else
-            echo "${{ github.event.issue.body }}" | python3 parse_issue.py $GITHUB_ENV
+            printf '%s\n' "$ISSUE_BODY" | python3 parse_issue.py "$GITHUB_ENV"
           fi
 
           echo "PR_LINK: $PR_LINK"
@@ -273,13 +280,13 @@ jobs:
       - name: Run clang-tidy on test projects
         run: >
           ./ctit.py analyze
-          --check-name "${{ env.CHECK_NAME }}"
+          --check-name "$CHECK_NAME"
           --clang-tidy-binary llvm-project/build/bin/clang-tidy
           --run-tidy-script logs/run-clang-tidy.py
           --log-dir logs
           --enable-check-profile
           ${TOOLCHAIN_FILE:+--toolchain "$TOOLCHAIN_FILE"}
-          ${{ env.TIDY_CONFIG && format('--tidy-config "{0}"', env.TIDY_CONFIG) || '' }}
+          ${TIDY_CONFIG:+--tidy-config "$TIDY_CONFIG"}
 
       - name: Generate warnings report
         shell: bash
@@ -375,12 +382,14 @@ jobs:
 
       - name: Prepare issue comment
         if: github.event_name != 'workflow_dispatch'
+        env:
+          ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
         run: |
           if [ -n "${PR_HEAD_SHA:-}" ]; then
             printf '<!-- ctit-run sha=%s -->\n\n' "$PR_HEAD_SHA" | cat - issue.md > issue.tmp
             mv issue.tmp issue.md
           fi
-          python3 slim_comment.py issue.md "${{ steps.artifact.outputs.artifact-url }}"
+          python3 slim_comment.py issue.md "$ARTIFACT_URL"
 
       - name: Comment results on issue
         if: github.event_name != 'workflow_dispatch'
