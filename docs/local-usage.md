@@ -145,6 +145,10 @@ Run `ctit <command> --help` for the full list of options.
 | `ctit report`          | Writes a Markdown report of all diagnostics.                                                                                     | `--log-dir`, `--output` (default `issue.md`), `--baseline-log-dir`, `--baseline-revision`                                                                        |
 | `ctit report-template` | Writes `report.md`, the table the AI agent fills in with true or false positive verdicts. See [AGENTS.md](../AGENTS.md).         | `--log-dir`, `--output`                                                                                                                                          |
 
+To build the projects with another Clang or C++ standard library, pass
+`--toolchain FILE` to both `configure` and `analyze`. See
+[Toolchain profiles](toolchain-profiles.md).
+
 Set `CTIT_JOBS` to limit how many clang-tidy processes `analyze` runs in
 parallel.
 
