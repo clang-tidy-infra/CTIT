@@ -18,7 +18,7 @@ on:
       include_bugfixes:
         description: 'Also test pull requests that fix existing clang-tidy checks'
         type: boolean
-        default: false
+        default: true
       dry_run:
         description: 'Dry run without creating issues or comments'
         type: boolean
@@ -35,6 +35,8 @@ jobs:
 
     env:
       SINCE_HOURS: ${{ inputs.since_hours }}
+      # Scheduled runs have no inputs and always include bugfixes.
+      INCLUDE_BUGFIXES: ${{ (github.event_name == 'schedule' || inputs.include_bugfixes) && 'true' || 'false' }}
 
     steps:
       - name: Checkout CTIT
@@ -45,14 +47,13 @@ jobs:
 
       # Bugfixes are matched to checks through the registrations in LLVM.
       - name: Fetch LLVM
-        if: inputs.include_bugfixes
+        if: env.INCLUDE_BUGFIXES == 'true'
         run: git submodule update --init --depth 1 llvm-project
 
       - name: Find pull requests adding new clang-tidy checks or analyzer checkers
         env:
           GITHUB_TOKEN: ${{ github.token }}
           INCLUDE_DRAFTS: ${{ inputs.include_drafts && 'true' || 'false' }}
-          INCLUDE_BUGFIXES: ${{ inputs.include_bugfixes && 'true' || 'false' }}
         run: |
           args=(--since-hours "${SINCE_HOURS:-24}" --output new-check-prs.json)
           if [ "$INCLUDE_DRAFTS" = true ]; then
