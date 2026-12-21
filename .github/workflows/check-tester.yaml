@@ -169,18 +169,10 @@ jobs:
           git -C llvm-project clean -fdx
           echo "LLVM_REVISION=$(git -C llvm-project rev-parse HEAD)" >> "$GITHUB_ENV"
 
-      - name: Restore test-projects cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: test_projects
-          key: test-projects-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('testers/projects.json') }}
-
-      - name: Clone test projects
-        run: ./ctit.py clone --work-dir test_projects
-
       - name: Extract analysis inputs from issue body
         env:
           INPUT_PROFILE: ${{ inputs.profile }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             {
@@ -192,9 +184,9 @@ jobs:
               if [ -n "$INPUT_PROFILE" ]; then
                 echo "/profile $INPUT_PROFILE"
               fi
-            } | python3 parse_issue.py $GITHUB_ENV
+            } | python3 parse_issue.py "$GITHUB_ENV"
           else
-            echo "${{ github.event.issue.body }}" | python3 parse_issue.py $GITHUB_ENV
+            printf '%s\n' "$ISSUE_BODY" | python3 parse_issue.py "$GITHUB_ENV"
           fi
 
           echo "PR_LINK: $PR_LINK"
@@ -212,6 +204,34 @@ jobs:
           fi
           cat "$TOOLCHAIN_FILE"
           echo "TOOLCHAIN_FILE=$TOOLCHAIN_FILE" >> "$GITHUB_ENV"
+
+      - name: Resolve analyzed PR revision
+        if: github.event_name != 'workflow_dispatch' && env.PR_LINK != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PR_NUMBER=${PR_LINK%/}
+          PR_NUMBER=${PR_NUMBER##*/}
+          case "$PR_NUMBER" in
+            '' | *[!0-9]*)
+              echo "PR_LINK has no pull request number; revision not recorded"
+              exit 0
+              ;;
+          esac
+          echo "PR_HEAD_SHA=$(gh api "repos/llvm/llvm-project/pulls/$PR_NUMBER" --jq '.head.sha')" >> "$GITHUB_ENV"
+
+      - name: Download and check LLVM PR patch
+        if: env.PR_LINK != ''
+        run: bash apply_patch.sh check
+
+      - name: Restore test-projects cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test_projects
+          key: test-projects-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('testers/projects.json') }}
+
+      - name: Clone test projects
+        run: ./ctit.py clone --work-dir test_projects
 
       - name: Setup sccache
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
@@ -246,26 +266,9 @@ jobs:
             echo "HAS_BASELINE=true" >> "$GITHUB_ENV"
           fi
 
-      - name: Resolve analyzed PR revision
-        if: github.event_name != 'workflow_dispatch'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          PR_NUMBER=${PR_LINK%/}
-          PR_NUMBER=${PR_NUMBER##*/}
-          case "$PR_NUMBER" in
-            '' | *[!0-9]*)
-              echo "PR_LINK has no pull request number; revision not recorded"
-              exit 0
-              ;;
-          esac
-          echo "PR_HEAD_SHA=$(gh api "repos/llvm/llvm-project/pulls/$PR_NUMBER" --jq '.head.sha')" >> "$GITHUB_ENV"
-
       - name: Apply LLVM PR patch
         if: env.PR_LINK != ''
-        run: bash apply_patch.sh
-        env:
-          GITHUB_PATCH_ID: ${{ env.PR_LINK }}
+        run: bash apply_patch.sh apply
 
       - name: Build clang-tidy
         run: bash build.sh
