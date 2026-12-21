@@ -395,7 +395,7 @@ jobs:
             gh api --method PATCH repos/$REPO/issues/comments/$REPORT_COMMENT_ID --input -
 
       - name: Update comment on job failure
-        if: (failure() || cancelled()) && github.event_name != 'workflow_dispatch'
+        if: (failure() || cancelled()) && github.event_name != 'workflow_dispatch' && env.REPORT_COMMENT_ID != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -405,8 +405,10 @@ jobs:
         run: |
           if [ "$JOB_STATUS" = "cancelled" ]; then
             BODY="Run cancelled: https://github.com/$REPO/actions/runs/$RUN_ID (cc @$ACTOR)"
+          elif [ -n "${PATCH_FAILURE:-}" ]; then
+            BODY=$(python3 -m testers.patch_failure)
           else
             BODY="Run failed: https://github.com/$REPO/actions/runs/$RUN_ID (cc @$ACTOR)"
           fi
-          gh api --method PATCH repos/$REPO/issues/comments/$REPORT_COMMENT_ID \
+          gh api --method PATCH "repos/$REPO/issues/comments/$REPORT_COMMENT_ID" \
             -f body="$BODY"
