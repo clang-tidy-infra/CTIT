@@ -15,6 +15,10 @@ on:
         description: 'Include draft pull requests'
         type: boolean
         default: false
+      include_bugfixes:
+        description: 'Also test pull requests that fix existing clang-tidy checks'
+        type: boolean
+        default: false
       dry_run:
         description: 'Dry run without creating issues or comments'
         type: boolean
@@ -39,14 +43,23 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      # Needed to find out which checks a bugfix changes.
+      - name: Fetch LLVM
+        if: inputs.include_bugfixes
+        run: git submodule update --init --depth 1 llvm-project
+
       - name: Find pull requests adding new clang-tidy checks or analyzer checkers
         env:
           GITHUB_TOKEN: ${{ github.token }}
           INCLUDE_DRAFTS: ${{ inputs.include_drafts && 'true' || 'false' }}
+          INCLUDE_BUGFIXES: ${{ inputs.include_bugfixes && 'true' || 'false' }}
         run: |
           args=(--since-hours "${SINCE_HOURS:-24}" --output new-check-prs.json)
           if [ "$INCLUDE_DRAFTS" = true ]; then
             args+=(--include-drafts)
+          fi
+          if [ "$INCLUDE_BUGFIXES" = true ]; then
+            args+=(--include-bugfixes)
           fi
           python3 -m pr_watcher.find_new_check_prs "${args[@]}"
 

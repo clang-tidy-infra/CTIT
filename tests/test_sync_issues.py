@@ -1,5 +1,6 @@
 import unittest
 
+from parse_issue import parse_body
 from pr_watcher.find_new_check_prs import CheckTarget
 from pr_watcher.github_api import GitHubError
 from pr_watcher.sync_issues import (
@@ -28,6 +29,7 @@ def _target(
     check_name="bugprone-smart-ptr-initialization",
     head_sha=HEAD,
     language="cpp",
+    bugfix=False,
 ):
     return CheckTarget(
         pr_number=pr_number,
@@ -37,6 +39,7 @@ def _target(
         head_sha=head_sha,
         check_name=check_name,
         language=language,
+        bugfix=bugfix,
     )
 
 
@@ -303,6 +306,25 @@ class TestApplyActions(unittest.TestCase):
         )
         self.assertEqual(client.payloads[1], {"labels": ["test-c"]})
 
+    def test_new_check_issue_has_no_baseline(self):
+        client = FlakyClient()
+        apply_actions(client, "org/repo", [Action(CREATE, _target(), "new")])
+        issue = client.payloads[0]
+        self.assertEqual(issue["title"], "[Test] bugprone-smart-ptr-initialization")
+        self.assertFalse(parse_body(issue["body"]).compare_baseline)
+
+    def test_bugfix_issue_has_baseline(self):
+        client = FlakyClient()
+        target = _target(check_name="misc-include-cleaner", bugfix=True)
+        apply_actions(client, "org/repo", [Action(CREATE, target, "new")])
+        issue = client.payloads[0]
+        self.assertEqual(issue["title"], "[Bugfix] misc-include-cleaner")
+        self.assertIn(f"sha={HEAD}", issue["body"])
+        parsed = parse_body(issue["body"])
+        self.assertEqual(parsed.check_name, "misc-include-cleaner")
+        self.assertTrue(parsed.compare_baseline)
+        self.assertEqual(parsed.tidy_config, "")
+
     def test_redo_failure_is_recorded(self):
         applied = apply_actions(
             FlakyClient(fail_indexes={0}),
@@ -323,6 +345,11 @@ class TestFormatSummary(unittest.TestCase):
         self.assertIn("`bugprone-smart-ptr-initialization`", summary)
         self.assertIn("#42", summary)
         self.assertIn("**Triggered 1 of 1 candidate run(s).**", summary)
+
+    def test_marks_bugfix_rows(self):
+        target = _target(check_name="misc-include-cleaner", bugfix=True)
+        summary = format_summary([Action(CREATE, target, "new")], "since")
+        self.assertIn("| `misc-include-cleaner` (bugfix) | create |", summary)
 
     def test_reports_an_empty_night(self):
         summary = format_summary([], "2026-09-13T00:00:00Z")

@@ -16,6 +16,7 @@ from tests.test_analyzer_checkers import (
     FSETPOS_TD_PATCH,
     pull_files,
 )
+from tests.test_bugfix_prs import INCLUDE_CLEANER, check_run, pull_file, resolve
 
 TIDY_ROOT = "clang-tools-extra/clang-tidy"
 DOCS_ROOT = "clang-tools-extra/docs/clang-tidy/checks"
@@ -259,10 +260,11 @@ class TestSearchRecentPrs(unittest.TestCase):
 
 
 class FakePullClient:
-    """Serves one search hit per PR, its files and its head revision."""
+    """Serves one search hit per PR, its files, its head revision and its CI result."""
 
-    def __init__(self, files_by_pr):
+    def __init__(self, files_by_pr, linux_ci="success"):
         self.files_by_pr = files_by_pr
+        self.linux_ci = linux_ci
         self.gets = []
 
     def paginate(self, path, params=None, items_key=None):
@@ -271,18 +273,31 @@ class FakePullClient:
                 {"number": number, "title": f"PR {number}", "updated_at": "now"}
                 for number in self.files_by_pr
             ]
+        if path.endswith("/check-runs"):
+            return [check_run("Build and Test Linux", self.linux_ci)]
         number = int(path.split("/")[-2])
         return self.files_by_pr[number]
 
     def get(self, path, params=None):
         self.gets.append(path)
-        return {"head": {"sha": f"sha{path.split('/')[-1]}"}}
+        return {
+            "head": {"sha": f"sha{path.split('/')[-1]}"},
+            "base": {"ref": "main"},
+        }
+
+
+BUGFIX_FILES = [
+    pull_file(INCLUDE_CLEANER),
+    pull_file(f"{TESTS_ROOT}/misc/include-cleaner.cpp"),
+]
 
 
 class TestCollectTargets(unittest.TestCase):
-    def _collect(self, client):
+    def _collect(self, client, resolver=None):
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            targets = collect_targets(client, "llvm/llvm-project", "since", False)
+            targets = collect_targets(
+                client, "llvm/llvm-project", "since", False, resolver
+            )
         return targets, output.getvalue()
 
     def test_adds_analyzer_checker_target(self):
@@ -306,6 +321,31 @@ class TestCollectTargets(unittest.TestCase):
             "skipping alpha.webkit.NoDeleteChecker: the corpus has no webkit code",
             output,
         )
+
+    def test_adds_bugfix_target(self):
+        targets, _ = self._collect(FakePullClient({237924: BUGFIX_FILES}), resolve)
+        self.assertEqual(
+            [(t.check_name, t.bugfix, t.head_sha, t.language) for t in targets],
+            [("misc-include-cleaner", True, "sha237924", "cpp")],
+        )
+
+    def test_ignores_bugfixes_by_default(self):
+        targets, _ = self._collect(FakePullClient({237924: BUGFIX_FILES}))
+        self.assertEqual(targets, [])
+
+    def test_puts_bugfixes_after_new_checks(self):
+        client = FakePullClient({237924: BUGFIX_FILES, 181570: _new_check_pr_files()})
+        targets, _ = self._collect(client, resolve)
+        self.assertEqual(
+            [(t.pr_number, t.bugfix) for t in targets],
+            [(181570, False), (237924, True)],
+        )
+
+    def test_skips_bugfix_without_passed_ci(self):
+        client = FakePullClient({237924: BUGFIX_FILES}, linux_ci="failure")
+        targets, output = self._collect(client, resolve)
+        self.assertEqual(targets, [])
+        self.assertIn("PR #237924: skipping bugfix: Build and Test Linux", output)
 
 
 if __name__ == "__main__":
