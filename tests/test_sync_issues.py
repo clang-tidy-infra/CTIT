@@ -30,6 +30,7 @@ def _target(
     head_sha=HEAD,
     language="cpp",
     bugfix=False,
+    has_conflicts=False,
 ):
     return CheckTarget(
         pr_number=pr_number,
@@ -40,6 +41,7 @@ def _target(
         check_name=check_name,
         language=language,
         bugfix=bugfix,
+        has_conflicts=has_conflicts,
     )
 
 
@@ -117,6 +119,11 @@ class TestIndexIssues(unittest.TestCase):
 
 
 class TestPlanActions(unittest.TestCase):
+    def test_conflict_does_not_consume_the_limit(self):
+        targets = [_target(has_conflicts=True), _target(pr_number=2)]
+        actions = plan_actions(targets, [], _never, limit=1)
+        self.assertEqual([action.kind for action in actions], [SKIP, CREATE])
+
     def test_creates_issue_when_none_tracks_the_check(self):
         actions = plan_actions([_target()], [], _never, limit=10)
         self.assertEqual([action.kind for action in actions], [CREATE])
@@ -271,6 +278,31 @@ class FlakyClient:
 
 
 class TestApplyActions(unittest.TestCase):
+    def test_conflicts_pause_creates_and_redos_without_recording_a_run(self):
+        client = FlakyClient()
+        issues = [_issue(pr_number=2, body=format_marker(OLD_HEAD))]
+        since = "2026-09-12T00:00:00Z"
+
+        def probe(issue):
+            return read_issue_state(issue, [], since)
+
+        dirty = [_target(pr_number=n, has_conflicts=True) for n in (1, 2)]
+        actions = plan_actions(dirty, issues, probe, limit=2)
+        applied = apply_actions(client, "org/repo", actions)
+        self.assertEqual(client.paths, [])
+        summary = format_summary(applied, since)
+        self.assertIn("| skip | - | GitHub reports merge conflicts", summary)
+        self.assertIn("| skip | #10 | GitHub reports merge conflicts", summary)
+        self.assertIn("Triggered 0 of 2", summary)
+
+        updated = [_target(pr_number=n, head_sha="b" * 40) for n in (1, 2)]
+        actions = plan_actions(updated, issues, probe, limit=2)
+        self.assertEqual([action.kind for action in actions], [CREATE, REDO])
+        apply_actions(client, "org/repo", actions)
+        self.assertIn(format_marker("b" * 40), client.payloads[0]["body"])
+        self.assertIn(format_marker("b" * 40), client.payloads[-1]["body"])
+        self.assertIn("/redo", client.payloads[-1]["body"])
+
     def test_one_failure_does_not_stop_the_rest(self):
         actions = [
             Action(CREATE, _target(pr_number=1), "new"),

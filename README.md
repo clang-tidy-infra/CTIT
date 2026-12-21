@@ -110,7 +110,9 @@ artifact.
 ### Automatic runs
 
 Twice a day, CTIT opens issues for `llvm/llvm-project` pull requests updated in
-the last 24 hours. Drafts are skipped.
+the last 24 hours. CTIT skips drafts and pauses automatic runs while GitHub
+reports merge conflicts. The nightly summary lists these conflicts. You can
+still request a run with `/redo` on an existing issue.
 
 - If a pull request adds a clang-tidy check or an analyzer checker, CTIT opens a
   `[Test] CHECK_NAME` issue.

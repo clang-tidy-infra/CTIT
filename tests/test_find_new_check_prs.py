@@ -262,9 +262,10 @@ class TestSearchRecentPrs(unittest.TestCase):
 class FakePullClient:
     """Serves one search hit per PR, its files, its head revision and its CI result."""
 
-    def __init__(self, files_by_pr, linux_ci="success"):
+    def __init__(self, files_by_pr, linux_ci="success", mergeable_state="unknown"):
         self.files_by_pr = files_by_pr
         self.linux_ci = linux_ci
+        self.mergeable_state = mergeable_state
         self.gets = []
 
     def paginate(self, path, params=None, items_key=None):
@@ -283,6 +284,7 @@ class FakePullClient:
         return {
             "head": {"sha": f"sha{path.split('/')[-1]}"},
             "base": {"ref": "main"},
+            "mergeable_state": self.mergeable_state,
         }
 
 
@@ -299,6 +301,22 @@ class TestCollectTargets(unittest.TestCase):
                 client, "llvm/llvm-project", "since", False, resolver
             )
         return targets, output.getvalue()
+
+    def test_only_dirty_means_conflicts(self):
+        for state in ("dirty", "unknown", "clean", "blocked", None):
+            with self.subTest(state=state):
+                client = FakePullClient(
+                    {181570: _new_check_pr_files()}, mergeable_state=state
+                )
+                targets, _ = self._collect(client)
+                self.assertEqual([t.has_conflicts for t in targets], [state == "dirty"])
+
+    def test_keeps_dirty_bugfix_for_summary_even_without_passing_ci(self):
+        client = FakePullClient(
+            {237924: BUGFIX_FILES}, linux_ci="failure", mergeable_state="dirty"
+        )
+        targets, _ = self._collect(client, resolve)
+        self.assertEqual([t.has_conflicts for t in targets], [True])
 
     def test_adds_analyzer_checker_target(self):
         client = FakePullClient(
