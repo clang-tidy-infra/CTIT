@@ -107,11 +107,30 @@ VariableCase: camelBack
 Full logs, `issue.md`, and `report.md` are uploaded as the `ctit-logs` workflow
 artifact.
 
+### Automatic runs
+
+Twice a day, CTIT opens issues for `llvm/llvm-project` pull requests updated in
+the last 24 hours. Drafts are skipped.
+
+- If a pull request adds a clang-tidy check or an analyzer checker, CTIT opens a
+  `[Test] CHECK_NAME` issue.
+- If it only fixes existing clang-tidy checks, CTIT opens a
+  `[Bugfix] CHECK_NAME` issue with `/baseline` for each of them. The pull
+  request must target `main` and pass `Build and Test Linux`. If it also changes
+  shared code such as `utils/`, open an issue by hand.
+
+Checks run with their default options. If the pull request gets new commits,
+CTIT runs the check again, at most once a day. The issue is closed when the pull
+request is merged or closed.
+
+To see which issues would be opened, run the **Nightly New Checks Analysis**
+workflow from the Actions tab with `dry_run` checked.
+
 ### Rerun or stop a run
 
 - To run again, for example after pushing new commits to the pull request,
   comment `/redo` on the issue.
-- To stop the nightly watcher from re-testing a pull request, remove the
+- To stop [automatic runs](#automatic-runs) for a pull request, remove the
   `test-cpp` and `test-c` labels from its issue.
 
 ### Manual runs from the Actions tab
