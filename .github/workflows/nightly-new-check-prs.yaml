@@ -2,7 +2,7 @@ name: Nightly New Checks Analysis
 
 on:
   schedule:
-    - cron: '0 1,7,13,19 * * *' # Every six hours, starting at 01:00 UTC
+    - cron: '15 4,10,16,22 * * *' # 2h45 before each scheduled AI review
   workflow_dispatch:
     inputs:
       since_hours:

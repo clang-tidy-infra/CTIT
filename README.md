@@ -109,10 +109,11 @@ artifact.
 
 ### Automatic runs
 
-Every six hours (01:00, 07:00, 13:00 and 19:00 UTC), CTIT looks for
+Every six hours (04:15, 10:15, 16:15 and 22:15 UTC), CTIT looks for
 `llvm/llvm-project` pull requests updated in the last 24 hours. Each scan
-starts at most 10 runs. CTIT skips drafts and pauses automatic runs while
-GitHub reports merge conflicts. The nightly summary lists these conflicts.
+starts at most 10 runs, with 2 hours and 45 minutes until the next scheduled
+AI review. CTIT skips drafts and pauses automatic runs while GitHub reports
+merge conflicts. The nightly summary lists these conflicts.
 
 - If a pull request adds a clang-tidy check or an analyzer checker, CTIT opens a
   `[Test] CHECK_NAME` issue.
