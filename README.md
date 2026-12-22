@@ -101,7 +101,8 @@ VariableCase: camelBack
    exact source lines.
 5. Asks an AI agent to label each diagnostic as a true positive, a false
    positive, or uncertain, and attaches its analysis to the report in a
-   collapsed section. The labels can be wrong, so check the diagnostics
+   collapsed section. With `/baseline`, it labels only the diagnostics the PR
+   adds or removes. The labels can be wrong, so check the diagnostics
    yourself before relying on them.
 
 Full logs, `issue.md`, and `report.md` are uploaded as the `ctit-logs` workflow

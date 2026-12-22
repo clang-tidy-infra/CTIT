@@ -157,6 +157,10 @@ def main(argv: list[str] | None = None) -> None:
         default="report.md",
         help="Output template file (default: report.md)",
     )
+    report_template_parser.add_argument(
+        "--baseline-log-dir",
+        help="Baseline analysis logs; only the changed diagnostics get rows",
+    )
 
     argcomplete.autocomplete(parser)
     args = parser.parse_args(argv)
@@ -199,7 +203,11 @@ def main(argv: list[str] | None = None) -> None:
             baseline_revision=args.baseline_revision,
         )
     elif args.command == "report-template":
-        generate_template(log_dir=args.log_dir, output=args.output)
+        generate_template(
+            log_dir=args.log_dir,
+            output=args.output,
+            baseline_log_dir=args.baseline_log_dir,
+        )
 
 
 if __name__ == "__main__":

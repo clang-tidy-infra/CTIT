@@ -5,13 +5,17 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 from crash_detection.parse_check_profile import parse_profile
-from testers.generate_report import Issue, ProjectResult, parse_log_file
+from testers.generate_report import (
+    Issue,
+    ProjectResult,
+    analyzed_diagnostics,
+    parse_log_file,
+)
 from testers.toolchain import read_record
 
 OUTPUT_FILE = "ctit-result.json"
@@ -88,9 +92,9 @@ def _pr_number(pr_url: str) -> int | None:
         raise ValueError(f"invalid PR URL: {pr_url}") from exc
 
 
-def _read_verdicts(report_path: str | None) -> Iterator[str | None]:
+def _read_verdicts(report_path: str | None) -> list[str | None]:
     if not report_path or not os.path.isfile(report_path):
-        return iter(())
+        return []
 
     verdicts: list[str | None] = []
     # Match a report table row and capture its Verdict column.
@@ -101,7 +105,7 @@ def _read_verdicts(report_path: str | None) -> Iterator[str | None]:
             if match:
                 verdict = match.group(1).strip().upper()
                 verdicts.append(verdict if verdict in {"TP", "FP"} else None)
-    return iter(verdicts)
+    return verdicts
 
 
 def _diagnostic(issue: Issue, verdict: str | None) -> Diagnostic:
@@ -128,28 +132,51 @@ def _read_check_profile(log_path: Path) -> dict[str, float] | None:
     return checks or None
 
 
-def _project_run(log_path: Path, verdicts: Iterator[str | None]) -> ProjectRun:
-    result = parse_log_file(str(log_path))
-    diagnostics = []
-    for issue in result.issues:
-        verdict = next(verdicts, None)
-        if issue.severity == "warning":
-            diagnostics.append(_diagnostic(issue, verdict))
+# Verdicts by id() of the diagnostic they belong to.
+Verdicts = dict[int, str | None]
 
+
+def _project_run(
+    log_path: Path, result: ProjectResult, verdicts: Verdicts
+) -> ProjectRun:
     return ProjectRun(
         project=result.name,
         status=_project_status(result),
         duration_seconds=result.elapsed_seconds,
         check_profile=_read_check_profile(log_path),
-        diagnostics=diagnostics,
+        diagnostics=[
+            _diagnostic(issue, verdicts.get(id(issue)))
+            for issue in result.issues
+            if issue.severity == "warning"
+        ],
     )
 
 
-def _read_project_runs(log_dir: str, report_path: str | None) -> list[ProjectRun]:
-    log_files = sorted(Path(log_dir).glob("*.log"))
-    log_files = [path for path in log_files if path.name != "progress.log"]
-    verdicts = _read_verdicts(report_path)
-    return [_project_run(path, verdicts) for path in log_files]
+def _parse_logs(log_dir: str) -> list[tuple[Path, ProjectResult]]:
+    log_files = [
+        path for path in Path(log_dir).glob("*.log") if path.name != "progress.log"
+    ]
+    logs = [(path, parse_log_file(str(path))) for path in log_files]
+    # In the order the report template lists the projects.
+    return sorted(logs, key=lambda log: log[1].name)
+
+
+def _match_verdicts(
+    logs: list[tuple[Path, ProjectResult]],
+    baseline_logs: list[tuple[Path, ProjectResult]] | None,
+    report_path: str | None,
+) -> Verdicts:
+    """Pairs the report rows with the diagnostics they were written for.
+
+    The template lists the diagnostics in the order analyzed_diagnostics returns
+    them, so the Nth verdict belongs to the Nth diagnostic.
+    """
+    baseline = None if baseline_logs is None else [res for _, res in baseline_logs]
+    groups = analyzed_diagnostics([res for _, res in logs], baseline)
+    rows = [issue for _, entries in groups for _, issue in entries]
+    return {
+        id(issue): verdict for issue, verdict in zip(rows, _read_verdicts(report_path))
+    }
 
 
 def create_result(
@@ -181,11 +208,17 @@ def create_result(
     if duration_seconds < 0:
         raise ValueError("duration_seconds must not be negative")
 
+    logs = _parse_logs(log_dir)
+    baseline_logs = _parse_logs(baseline_log_dir) if baseline_log_dir else None
+    verdicts = _match_verdicts(logs, baseline_logs, report_path)
+
     baseline = None
     if baseline_revision:
         baseline_runs = None
-        if baseline_log_dir:
-            baseline_runs = _read_project_runs(baseline_log_dir, None)
+        if baseline_logs is not None:
+            baseline_runs = [
+                _project_run(path, res, verdicts) for path, res in baseline_logs
+            ]
         baseline = Baseline(
             llvm_revision=baseline_revision,
             project_runs=baseline_runs,
@@ -204,7 +237,7 @@ def create_result(
         duration_seconds=duration_seconds,
         status=status,
         artifact_url=artifact_url,
-        project_runs=_read_project_runs(log_dir, report_path),
+        project_runs=[_project_run(path, res, verdicts) for path, res in logs],
         baseline=baseline,
         toolchain=read_record(log_dir),
     )
