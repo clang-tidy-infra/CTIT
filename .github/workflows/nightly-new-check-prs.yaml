@@ -2,7 +2,7 @@ name: Nightly New Checks Analysis
 
 on:
   schedule:
-    - cron: '0 1,13 * * *' # Twice a day, 12 hours apart
+    - cron: '0 1,7,13,19 * * *' # Every six hours, starting at 01:00 UTC
   workflow_dispatch:
     inputs:
       since_hours:
