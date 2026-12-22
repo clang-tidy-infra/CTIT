@@ -5,17 +5,18 @@ Algorithm:
   1. If content fits within limit -> return as-is.
   2. If too long -> strip the notes of each diagnostic.
   3. If still too long -> also strip AI analysis.
-  4. If still too long -> strip per-project findings.
+  4. If still too long -> strip the diagnostics, keeping the summary tables.
 """
 
 import argparse
 import re
 import sys
 
-from testers.generate_report import RESULTS_MARKER
+from testers.generate_report import DIAGNOSTICS_MARKER, RESULTS_MARKER
 
 GITHUB_COMMENT_LIMIT = 65536
 _AI_MARKER = "AI False-Positive Analysis"
+_DETAILS_TAG = re.compile(r"</?details>")
 _NOTES_PATTERN = re.compile(
     r"^Notes:\n(?:_[^\n]*_\n\n)?(?:\d+\. [^\n]*\n)+", re.MULTILINE
 )
@@ -24,17 +25,17 @@ _NOTES_PATTERN = re.compile(
 def _find_details_blocks(text: str) -> list[tuple[int, int]]:
     """Return (start, end) index pairs for every top-level <details> block."""
     spans: list[tuple[int, int]] = []
-    pos = 0
-    while True:
-        start = text.find("<details>", pos)
-        if start == -1:
-            break
-        end = text.find("</details>", start)
-        if end == -1:
-            break
-        end += len("</details>")
-        spans.append((start, end))
-        pos = end
+    depth = 0
+    start = 0
+    for tag in _DETAILS_TAG.finditer(text):
+        if tag.group() == "<details>":
+            if depth == 0:
+                start = tag.start()
+            depth += 1
+        elif depth:
+            depth -= 1
+            if depth == 0:
+                spans.append((start, tag.end()))
     return spans
 
 
@@ -87,12 +88,12 @@ def slim_comment(content: str, artifact_url: str) -> str:
     if len(slimmed) <= GITHUB_COMMENT_LIMIT:
         return slimmed
 
-    # If still too long keep only what comes before the first <details> block.
-    first_details = results.find("<details>")
-    summary = (
-        results[:first_details].rstrip() if first_details != -1 else results.rstrip()
-    )
-    return kept + summary + artifact_link
+    # If still too long, keep only what comes before the diagnostics.
+    end = results.find(DIAGNOSTICS_MARKER)
+    if end == -1:
+        end = results.find("<details>")
+    summary = results[:end] if end != -1 else results
+    return kept + summary.rstrip() + artifact_link
 
 
 def main() -> None:

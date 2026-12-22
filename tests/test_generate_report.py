@@ -353,9 +353,7 @@ class TestWriteSummaryTable(unittest.TestCase):
     def test_header_present(self):
         f = io.StringIO()
         write_summary_table(f, [])
-        output = f.getvalue()
-        self.assertIn("Clang-Tidy Integration Test Results", output)
-        self.assertIn("| Project | Status |", output)
+        self.assertIn("| Project | Status |", f.getvalue())
 
 
 LIFETIME_LOG = (
@@ -804,13 +802,34 @@ class TestWriteBaselineComparison(unittest.TestCase):
         output = self._write(
             [_result("p", ("a.c", 1, "c"))], [_result("p", ("a.c", 1, "c"))]
         )
-        self.assertIn("No changes: both runs report the same 1 diagnostic.", output)
+        self.assertIn(
+            "No diagnostic changes: both runs report the same 1 diagnostic.", output
+        )
         self.assertNotIn("| Project |", output)
         self.assertNotIn("<details>", output)
 
     def test_no_diagnostics_at_all(self):
         output = self._write([_result("p")], [_result("p")])
         self.assertIn("neither run reports any diagnostics", output)
+
+    def test_crash_appeared_and_gone(self):
+        def crashed(name):
+            return ProjectResult(name=name, has_crash=True)
+
+        output = self._write(
+            [crashed("new"), crashed("both"), _result("fixed")],
+            [_result("new"), crashed("both"), crashed("fixed")],
+        )
+        self.assertIn("**Crash appeared in PR:** new\n", output)
+        self.assertIn("**Crash gone in PR:** fixed\n", output)
+        self.assertNotIn("both", output)
+        self.assertLess(
+            output.index("Crash appeared"), output.index("No diagnostic changes")
+        )
+
+    def test_no_crash_line_without_crash_changes(self):
+        output = self._write([_result("p")], [_result("p")])
+        self.assertNotIn("Crash", output)
 
     @patch("testers.generate_report.MAX_DIFF_LIST_CHARS", 200)
     def test_caps_a_long_list(self):
@@ -849,20 +868,60 @@ class TestGenerateReport(unittest.TestCase):
             self.assertIn("| 2.00 |", report)
             self.assertIn("| 3.00 |", report)
             # Same location and check, only the message differs.
-            self.assertIn("No changes: both runs report the same 1 diagnostic.", report)
+            self.assertIn(
+                "No diagnostic changes: both runs report the same 1 diagnostic.", report
+            )
             self.assertLess(
                 report.index("## Changes against baseline"),
                 report.index(RESULTS_MARKER),
             )
-            self.assertLess(report.index(RESULTS_MARKER), report.index("## PR results"))
-            self.assertIn("</details>\n\n## Baseline diagnostics", report)
+            # Everything after the changes is collapsed.
+            sections = [
+                report.index(f"<summary><strong>{title}</strong></summary>")
+                for title in (
+                    "PR results",
+                    "Baseline results",
+                    "PR diagnostics",
+                    "Baseline diagnostics",
+                )
+            ]
+            self.assertLess(report.index(RESULTS_MARKER), sections[0])
+            self.assertEqual(sections, sorted(sections))
+            self.assertNotIn("## PR results", report)
+            self.assertEqual(report.count("<details>"), report.count("</details>"))
+
             oversized = report.replace("PR warning", "x" * 70000)
             slimmed = slim_comment(oversized, "https://example.com/artifact")
             self.assertIn("## Changes against baseline", slimmed)
-            self.assertIn("## PR results", slimmed)
-            self.assertIn("## Baseline results", slimmed)
+            self.assertIn("<summary><strong>PR results</strong></summary>", slimmed)
+            self.assertIn("| 3.00 |", slimmed)
             self.assertIn("https://example.com/artifact", slimmed)
+            self.assertNotIn("PR diagnostics", slimmed)
             self.assertNotIn("Baseline warning", slimmed)
+
+    def test_baseline_report_skips_empty_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            output = os.path.join(tmp_dir, "issue.md")
+            fixed = ProjectResult(name="proj")
+            before = _result("proj", ("a.cpp", 1, "check"))
+            generate_markdown([fixed], output, baseline_results=[before])
+            with open(output) as f:
+                report = f.read()
+            self.assertIn("Removed in PR (1)", report)
+            self.assertNotIn("PR diagnostics", report)
+            self.assertIn("Baseline diagnostics", report)
+
+    def test_report_without_baseline_is_not_collapsed(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            output = os.path.join(tmp_dir, "issue.md")
+            generate_markdown([_result("proj", ("a.cpp", 1, "check"))], output)
+            with open(output) as f:
+                report = f.read()
+            self.assertTrue(
+                report.startswith("### Clang-Tidy Integration Test Results")
+            )
+            self.assertNotIn("PR results", report)
+            self.assertIn("proj Details", report)
 
     def test_unavailable_baseline(self):
         with tempfile.TemporaryDirectory() as tmp_dir:

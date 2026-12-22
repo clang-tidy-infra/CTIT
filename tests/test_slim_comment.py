@@ -6,6 +6,7 @@ import unittest
 
 from slim_comment import GITHUB_COMMENT_LIMIT, slim_comment
 from testers.generate_report import (
+    DIAGNOSTICS_MARKER,
     MAX_ANALYZER_NOTES,
     RESULTS_MARKER,
     Issue,
@@ -246,6 +247,36 @@ class TestSlimCommentBaseline(unittest.TestCase):
         self.assertIn("New in PR (1)", result)
         self.assertIn("| **cppcheck** | ⚠️ Warnings |", result)
         self.assertNotIn("cppcheck Details", result)
+        self.assertIn(ARTIFACT_URL, result)
+        self.assertLessEqual(len(result), GITHUB_COMMENT_LIMIT)
+
+    def _collapsed(self, title, body):
+        return f"<details>\n<summary><strong>{title}</strong></summary>\n\n{body}\n</details>\n\n"
+
+    def _collapsed_report(self, diagnostics, ai=""):
+        return self._report(
+            self._collapsed("PR results", _SUMMARY)
+            + DIAGNOSTICS_MARKER
+            + "\n\n"
+            + self._collapsed("PR diagnostics", diagnostics)
+            + ai
+        )
+
+    def test_ai_analysis_after_nested_blocks_is_stripped(self):
+        content = self._collapsed_report(_PROJECT_DETAILS, _huge_ai())
+        result = slim_comment(content, ARTIFACT_URL)
+        self.assertIn("cppcheck Details", result)
+        self.assertNotIn("AI False-Positive Analysis", result)
+        self.assertEqual(result.count("<details>"), result.count("</details>"))
+        self.assertLessEqual(len(result), GITHUB_COMMENT_LIMIT)
+
+    def test_collapsed_tables_survive_when_diagnostics_are_stripped(self):
+        content = self._collapsed_report(_huge_project_details(), _huge_ai())
+        result = slim_comment(content, ARTIFACT_URL)
+        self.assertTrue(result.startswith(self.CHANGES))
+        self.assertIn("| **cppcheck** | ⚠️ Warnings |", result)
+        self.assertNotIn("PR diagnostics", result)
+        self.assertEqual(result.count("<details>"), result.count("</details>"))
         self.assertIn(ARTIFACT_URL, result)
         self.assertLessEqual(len(result), GITHUB_COMMENT_LIMIT)
 

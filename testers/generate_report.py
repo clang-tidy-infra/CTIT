@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
+import contextlib
 import glob
 import html
 import os
 import re
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import TextIO
 
@@ -20,6 +22,8 @@ DEFAULT_LOG_DIR = "logs"
 DEFAULT_OUTPUT_FILE = "issue.md"
 MAX_CRASH_EXAMPLES = 3
 RESULTS_MARKER = "<!-- ctit-results -->"
+# Marks where the diagnostics start, so slim_comment.py can drop them.
+DIAGNOSTICS_MARKER = "<!-- ctit-diagnostics -->"
 MAX_DIFF_LIST_CHARS = 25_000
 MAX_ANALYZER_NOTES = 5
 _MACRO_BACKTRACE = ("expanded from macro '", "expanded from here")
@@ -198,7 +202,6 @@ def parse_log_file(log_path: str) -> ProjectResult:
 
 def write_summary_table(f: TextIO, results: list[ProjectResult]) -> None:
     """Writes the per-project summary table."""
-    f.write("### Clang-Tidy Integration Test Results\n\n")
     f.write("| Project | Status | Warnings | Errors | Crash | Full tidy time (s) |\n")
     f.write("| :--- | :--- | :--- | :--- | :--- | ---: |\n")
 
@@ -213,8 +216,6 @@ def write_summary_table(f: TextIO, results: list[ProjectResult]) -> None:
             f"| {res.warnings_count} | {res.errors_count} "
             f"| {crash_mark} | {elapsed} |\n"
         )
-
-    f.write("\n---\n")
 
 
 @dataclass
@@ -313,13 +314,27 @@ def write_diff_list(
     f.write("\n</details>\n\n")
 
 
+def write_crash_changes(
+    f: TextIO, results: list[ProjectResult], baseline_results: list[ProjectResult]
+) -> None:
+    """Writes the projects that crash in only one of the two runs."""
+    crashed = {res.name for res in results if res.has_crash}
+    crashed_before = {res.name for res in baseline_results if res.has_crash}
+    for label, names in (
+        ("**Crash appeared in PR:**", crashed - crashed_before),
+        ("**Crash gone in PR:**", crashed_before - crashed),
+    ):
+        if names:
+            f.write(f"{label} {', '.join(sorted(names))}\n\n")
+
+
 def write_baseline_comparison(
     f: TextIO,
     results: list[ProjectResult],
     baseline_results: list[ProjectResult],
     project_urls: dict[str, str],
 ) -> None:
-    """Writes the changes against the baseline: counts, then new and removed lists."""
+    """Writes the changes against the baseline: crashes, counts, then the lists."""
     diffs = diff_against_baseline(results, baseline_results)
     changed = [diff for diff in diffs if diff.new or diff.removed]
     unchanged = [
@@ -328,14 +343,15 @@ def write_baseline_comparison(
     total_pr = sum(diff.pr_count for diff in diffs)
 
     f.write("## Changes against baseline\n\n")
+    write_crash_changes(f, results, baseline_results)
     if not changed:
         if total_pr:
             f.write(
-                f"No changes: both runs report the same "
+                f"No diagnostic changes: both runs report the same "
                 f"{_count(total_pr, 'diagnostic')}.\n\n"
             )
         else:
-            f.write("No changes: neither run reports any diagnostics.\n\n")
+            f.write("No diagnostic changes: neither run reports any diagnostics.\n\n")
         return
 
     f.write("| Project | Baseline | PR | New | Removed |\n")
@@ -440,6 +456,26 @@ def write_crash_details(f: TextIO, result: ProjectResult) -> None:
         )
 
 
+def write_diagnostics(
+    f: TextIO, results: list[ProjectResult], project_urls: dict[str, str]
+) -> None:
+    """Writes the collapsed diagnostics of every project that has any."""
+    for res in results:
+        write_project_details(f, res, project_urls)
+
+
+def has_diagnostics(results: list[ProjectResult]) -> bool:
+    return any(res.issues or res.has_crash for res in results)
+
+
+@contextlib.contextmanager
+def collapsed(f: TextIO, title: str) -> Iterator[None]:
+    """Puts everything written in the ``with`` block into a closed <details>."""
+    f.write(f"<details>\n<summary><strong>{title}</strong></summary>\n\n")
+    yield
+    f.write("\n</details>\n\n")
+
+
 def write_ai_report_template(
     f: TextIO,
     results: list[ProjectResult],
@@ -501,22 +537,26 @@ def generate_markdown(
                     f.write(
                         "Check unavailable in baseline; baseline analysis skipped.\n\n"
                     )
-            if baseline_results is not None:
+            if baseline_results is None:
+                f.write("### Clang-Tidy Integration Test Results\n\n")
+                write_summary_table(f, results)
+                f.write(f"\n---\n{DIAGNOSTICS_MARKER}\n")
+                write_diagnostics(f, results, project_urls)
+            else:
+                # Only the changes are shown open, everything else is collapsed.
                 write_baseline_comparison(f, results, baseline_results, project_urls)
                 f.write(f"{RESULTS_MARKER}\n\n")
-                f.write("## PR results\n\n")
-            write_summary_table(f, results)
-            if baseline_results is not None:
-                f.write("## Baseline results\n\n")
-                write_summary_table(f, baseline_results)
-                f.write("## PR diagnostics\n\n")
-            for res in results:
-                write_project_details(f, res, project_urls)
-            if baseline_results is not None:
-                # A heading right after </details> would render as plain text.
-                f.write("\n## Baseline diagnostics\n\n")
-                for res in baseline_results:
-                    write_project_details(f, res, project_urls)
+                with collapsed(f, "PR results"):
+                    write_summary_table(f, results)
+                with collapsed(f, "Baseline results"):
+                    write_summary_table(f, baseline_results)
+                f.write(f"{DIAGNOSTICS_MARKER}\n\n")
+                if has_diagnostics(results):
+                    with collapsed(f, "PR diagnostics"):
+                        write_diagnostics(f, results, project_urls)
+                if has_diagnostics(baseline_results):
+                    with collapsed(f, "Baseline diagnostics"):
+                        write_diagnostics(f, baseline_results, project_urls)
         print(f"Report generated: {output_path}")
     except OSError as e:
         print(f"Error writing report to {output_path}: {e}", file=sys.stderr)
