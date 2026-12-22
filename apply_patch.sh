@@ -1,14 +1,22 @@
 #!/bin/bash
 set -euo pipefail
 
-apply_patch() {
-    git -C llvm-project apply "$@" \
-        --exclude='*/test/*' --exclude='*.rst' --exclude='*.md' ../patch.diff
+patch_failed() {
+    echo "PATCH_FAILURE=$1" >> "$GITHUB_ENV"
+    exit 1
 }
 
-case "$1" in
+apply_patch() {
+    # Keep Git's diagnostics out of logs/*.log, which are parsed as project runs.
+    LC_ALL=C git -C llvm-project apply "$@" \
+        --exclude='*/test/*' --exclude='*.rst' --exclude='*.md' ../patch.diff \
+        2>&1 | tee patch-apply.log >&2 || patch_failed "$mode"
+}
+
+mode=$1
+case "$mode" in
     check)
-        wget -O patch.diff -- "${PR_LINK%/}.diff"
+        wget -O patch.diff -- "${PR_LINK%/}.diff" || patch_failed download
         apply_patch --check
         ;;
     apply)

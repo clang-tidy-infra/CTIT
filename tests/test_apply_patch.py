@@ -5,8 +5,18 @@ import subprocess
 import tempfile
 import unittest
 
+from testers.patch_failure import format_patch_failure
+
 SCRIPT = Path(__file__).resolve().parents[1] / "apply_patch.sh"
 PR_LINK = "https://github.com/llvm/llvm-project/pull/247637"
+ENV = {
+    "PR_LINK": PR_LINK,
+    "PR_HEAD_SHA": "e5ba66423e6cb2b746aea0ac3648f1d27918d10f",
+    "LLVM_REVISION": "2fa4430b3695d89979939ecd0e2a85c1b4253c76",
+    "REPO": "clang-tidy-infra/CTIT",
+    "RUN_ID": "50831459333",
+    "ACTOR": "requester",
+}
 
 
 def change(path):
@@ -61,6 +71,7 @@ class TestApplyPatch(unittest.TestCase):
         self.assertEqual(apply.returncode, 0, apply.stderr)
         self.assertEqual(self.source.read_text(), "new\n")
         self.assertIn(f"PATCH_SHA256={digest}", self.github_env.read_text())
+        self.assertNotIn("PATCH_FAILURE", self.github_env.read_text())
 
     def test_rejects_a_conflict_before_modifying_llvm(self):
         self.source.write_text("different\n")
@@ -69,7 +80,75 @@ class TestApplyPatch(unittest.TestCase):
         self.assertNotEqual(check.returncode, 0)
         self.assertIn("Check.cpp", check.stderr)
         self.assertEqual(self.source.read_text(), "different\n")
-        self.assertNotIn("PATCH_SHA256", self.github_env.read_text())
+        self.assertEqual(self.github_env.read_text(), "PATCH_FAILURE=check\n")
+        body = format_patch_failure(
+            dict(ENV, PATCH_FAILURE="check"),
+            (self.root / "patch-apply.log").read_text(),
+        )
+        self.assertIn("git apply --check", body)
+        self.assertIn(PR_LINK, body)
+        self.assertIn(
+            "https://github.com/clang-tidy-infra/CTIT/actions/runs/50831459333", body
+        )
+        self.assertIn(ENV["PR_HEAD_SHA"], body)
+        self.assertIn(ENV["LLVM_REVISION"], body)
+        self.assertEqual(body.count("Check.cpp"), 1)
+        self.assertIn("rebase", body)
+        self.assertIn("/redo", body)
+        self.assertNotIn("ctit-run", body)
+
+    def test_reports_apply_failure_after_successful_preflight(self):
+        self.remote.write_text(change("Check.cpp"))
+        self.assertEqual(self.run_patch("check").returncode, 0)
+        self.source.unlink()
+        self.assertNotEqual(self.run_patch("apply").returncode, 0)
+        self.assertEqual(self.github_env.read_text(), "PATCH_FAILURE=apply\n")
+        body = format_patch_failure(
+            dict(ENV, PATCH_FAILURE="apply"),
+            (self.root / "patch-apply.log").read_text(),
+        )
+        self.assertIn("`git apply`", body)
+        self.assertIn("Check.cpp", body)
+        self.assertIn("/redo", body)
+
+    def test_download_failure_is_not_a_conflict(self):
+        self.assertNotEqual(self.run_patch("check").returncode, 0)
+        self.assertEqual(self.github_env.read_text(), "PATCH_FAILURE=download\n")
+        body = format_patch_failure(
+            dict(ENV, PATCH_FAILURE="download"),
+            "error: stale.cpp: patch does not apply",
+        )
+        self.assertIn("download failed", body)
+        self.assertIn(PR_LINK, body)
+        self.assertIn("/redo", body)
+        self.assertNotIn("rebase", body)
+        self.assertNotIn("stale.cpp", body)
+
+
+class TestPatchFailureComment(unittest.TestCase):
+    def test_omits_unavailable_files_and_handles_missing_head(self):
+        body = format_patch_failure(
+            dict(ENV, PR_HEAD_SHA="", PATCH_FAILURE="check"),
+            "error: No valid patches in input",
+        )
+        self.assertIn("unknown", body)
+        self.assertNotIn("Files reported", body)
+        self.assertIn("/redo", body)
+
+    def test_limits_untrusted_file_names_and_omits_unrelated_output(self):
+        errors = [
+            "error: patch failed: src/a b.cpp:467",
+            "error: src/a b.cpp: patch does not apply",
+            "error: `<!-- ctit-run -->: already exists in working directory",
+            "unrelated log output",
+            *(f"error: path{i}.cpp: patch does not apply" for i in range(12)),
+        ]
+        body = format_patch_failure(dict(ENV, PATCH_FAILURE="apply"), "\n".join(errors))
+        self.assertEqual(body.count("src/a b.cpp"), 1)
+        self.assertNotIn("<!-- ctit-run", body)
+        self.assertNotIn("unrelated log output", body)
+        self.assertNotIn("path11.cpp", body)
+        self.assertIn("4 more", body)
 
 
 if __name__ == "__main__":
