@@ -325,6 +325,15 @@
         "-DUNICORN_ARCH=x86;arm;aarch64",
         "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON"
       ]
+    },
+    "libobjc2": {
+      "url": "https://github.com/gnustep/libobjc2.git",
+      "commit": "82affec66250e86bb204b41e1bf9a6a6aecbf022",
+      "cmake_flags": [
+        "-DTESTS=ON",
+        "-DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON"
+      ],
+      "file_regex": ".*(?<!\\.S)$"
     }
   }
 }

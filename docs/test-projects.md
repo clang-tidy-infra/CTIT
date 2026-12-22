@@ -17,6 +17,7 @@ CTIT runs each check on these projects, each pinned to a fixed commit:
 | Catch2     | [catchorg/Catch2](https://github.com/catchorg/Catch2)     |
 | yaml-cpp   | [jbeder/yaml-cpp](https://github.com/jbeder/yaml-cpp)     |
 | Assimp     | [assimp/assimp](https://github.com/assimp/assimp)         |
+| libobjc2   | [gnustep/libobjc2](https://github.com/gnustep/libobjc2)   |
 
 ## Add a project
 
