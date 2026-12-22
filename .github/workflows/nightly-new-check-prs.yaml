@@ -8,6 +8,9 @@ on:
       since_hours:
         description: 'Activity window in hours'
         default: '24'
+      cooldown_hours:
+        description: 'Minimum hours before an automatic /redo on the same issue'
+        default: '5'
       limit:
         description: 'Maximum analysis runs to trigger'
         default: '10'
@@ -69,6 +72,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.NIGHTLY_TRIGGER_TOKEN }}
           REPO: ${{ github.repository }}
           LIMIT: ${{ inputs.limit }}
+          COOLDOWN_HOURS: ${{ inputs.cooldown_hours }}
           DRY_RUN: ${{ inputs.dry_run && 'true' || 'false' }}
         run: |
           args=(
@@ -76,6 +80,7 @@ jobs:
             --targets new-check-prs.json
             --limit "${LIMIT:-10}"
             --since-hours "${SINCE_HOURS:-24}"
+            --cooldown-hours "${COOLDOWN_HOURS:-5}"
             --summary-file nightly-summary.md
           )
           if [ "$DRY_RUN" = true ]; then

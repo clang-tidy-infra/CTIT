@@ -1,4 +1,6 @@
 import unittest
+from datetime import datetime, timezone
+from unittest.mock import patch
 
 from parse_issue import parse_body
 from pr_watcher.find_new_check_prs import CheckTarget
@@ -15,6 +17,7 @@ from pr_watcher.sync_issues import (
     format_summary,
     apply_actions,
     index_issues,
+    main,
     parse_issue_ref,
     plan_actions,
     read_issue_state,
@@ -194,6 +197,40 @@ class TestPlanActions(unittest.TestCase):
         issues = [_issue(number=5, pr_number=1)]
         actions = plan_actions(targets, issues, _probe(True), limit=1)
         self.assertEqual([action.kind for action in actions], [SKIP, CREATE])
+
+
+class TestAutomaticRedo(unittest.TestCase):
+    def test_cooldown_is_independent_of_activity_window(self):
+        # At noon a 07:00 run is eligible again, but a 07:00:01 run is not.
+        for extra, started, sha, expected in [
+            ([], "07:00:01", OLD_HEAD, SKIP),
+            ([], "07:00:00", OLD_HEAD, REDO),
+            ([], "06:59:59", OLD_HEAD, REDO),
+            ([], "06:59:59", HEAD, SKIP),
+            (["--since-hours", "1"], "08:00:00", OLD_HEAD, SKIP),
+            (["--cooldown-hours", "2"], "08:00:00", OLD_HEAD, REDO),
+        ]:
+            argv = ["sync_issues", "--repo", "org/repo", "--dry-run", *extra]
+            with (
+                self.subTest(extra=extra, started=started, sha=sha),
+                patch.dict("os.environ", GITHUB_TOKEN="test"),
+                patch("sys.argv", argv),
+                patch("pr_watcher.find_new_check_prs.datetime") as clock,
+                patch("pr_watcher.sync_issues.GitHubClient") as client,
+                patch("pr_watcher.sync_issues.load_targets", return_value=[_target()]),
+                patch("pr_watcher.sync_issues.fetch_issues", return_value=[_issue()]),
+                patch("pr_watcher.sync_issues._write_summary") as summary,
+            ):
+                clock.now.return_value = datetime(2026, 9, 13, 12, tzinfo=timezone.utc)
+                client.return_value.paginate.return_value = [
+                    {
+                        "created_at": f"2026-09-13T{started}Z",
+                        "body": f"<!-- ctit-run sha={sha} -->",
+                    }
+                ]
+                main()
+                self.assertIn(f"| {expected} | #10 |", summary.call_args.args[0])
+                client.return_value.post.assert_not_called()
 
 
 class TestReadIssueState(unittest.TestCase):

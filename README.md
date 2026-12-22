@@ -110,10 +110,9 @@ artifact.
 ### Automatic runs
 
 Every six hours (01:00, 07:00, 13:00 and 19:00 UTC), CTIT looks for
-`llvm/llvm-project` pull requests updated in the last 24 hours. CTIT skips
-drafts and pauses automatic runs while GitHub
-reports merge conflicts. The nightly summary lists these conflicts. You can
-still request a run with `/redo` on an existing issue.
+`llvm/llvm-project` pull requests updated in the last 24 hours. Each scan
+starts at most 10 runs. CTIT skips drafts and pauses automatic runs while
+GitHub reports merge conflicts. The nightly summary lists these conflicts.
 
 - If a pull request adds a clang-tidy check or an analyzer checker, CTIT opens a
   `[Test] CHECK_NAME` issue.
@@ -122,9 +121,11 @@ still request a run with `/redo` on an existing issue.
   request must target `main` and pass `Build and Test Linux`. If it also changes
   shared code such as `utils/`, open an issue by hand.
 
-Checks run with their default options. If the pull request gets new commits,
-CTIT runs the check again, at most once a day. The issue is closed when the pull
-request is merged or closed.
+Checks run with their default options. CTIT posts an automatic `/redo` only
+for a new revision and only once at least five hours have passed since the
+last trigger on that issue. This cooldown is independent of the 24-hour search
+window and does not restrict manual `/redo` requests. CTIT closes the issue
+when the pull request is merged or closed.
 
 To see which issues would be opened, run the **Nightly New Checks Analysis**
 workflow from the Actions tab with `dry_run` checked.

@@ -24,6 +24,7 @@ from pr_watcher.find_new_check_prs import (
 from pr_watcher.github_api import MAX_PAGES, PAGE_SIZE, GitHubClient, GitHubError
 
 DEFAULT_LIMIT = 10
+DEFAULT_COOLDOWN_HOURS = 5
 SUMMARY_FILE = "nightly-summary.md"
 _MARKER_RE: re.Pattern[str] = re.compile(
     r"<!-- ctit-(?:nightly|run)(?:\s+sha=([0-9a-fA-F]{7,40}))?\s*-->"
@@ -131,7 +132,7 @@ def format_marker(head_sha: str) -> str:
 
 
 def read_issue_state(
-    issue: IssueRef, comments: list[dict[str, Any]], since: str
+    issue: IssueRef, comments: list[dict[str, Any]], cooldown_cutoff: str
 ) -> IssueState:
     """Fold the issue body and its comments into what nightly runs recorded."""
     entries: list[tuple[str, str]] = [(issue.created_at, issue.body)]
@@ -147,7 +148,7 @@ def read_issue_state(
         match: re.Match[str] | None = _MARKER_RE.search(body)
         if not match:
             continue
-        if created_at >= since:
+        if created_at > cooldown_cutoff:
             recently_triggered = True
         # Markers without a sha predate revision tracking; keep the last known.
         if match.group(1):
@@ -194,7 +195,7 @@ def plan_actions(
             if state.recently_triggered:
                 actions.append(
                     Action(
-                        SKIP, target, "already triggered in this window", issue.number
+                        SKIP, target, "automatic /redo cooldown active", issue.number
                     )
                 )
                 continue
@@ -282,7 +283,7 @@ def fetch_issues(client: GitHubClient, repo: str) -> list[IssueRef]:
 
 
 def make_issue_probe(
-    client: GitHubClient, repo: str, since: str
+    client: GitHubClient, repo: str, cooldown_cutoff: str
 ) -> Callable[[IssueRef], IssueState]:
     """Build the lookup that reads what earlier nightly runs left on an issue."""
 
@@ -292,7 +293,7 @@ def make_issue_probe(
         comments: list[dict[str, Any]] = client.paginate(
             f"repos/{repo}/issues/{issue.number}/comments"
         )
-        return read_issue_state(issue, comments, since)
+        return read_issue_state(issue, comments, cooldown_cutoff)
 
     return probe
 
@@ -388,7 +389,13 @@ def main() -> None:
         "--since-hours",
         type=int,
         default=DEFAULT_SINCE_HOURS,
-        help=f"Activity window in hours (default: {DEFAULT_SINCE_HOURS})",
+        help=f"PR activity window for the summary (default: {DEFAULT_SINCE_HOURS} hours)",
+    )
+    parser.add_argument(
+        "--cooldown-hours",
+        type=int,
+        default=DEFAULT_COOLDOWN_HOURS,
+        help=f"Minimum hours before automatic /redo (default: {DEFAULT_COOLDOWN_HOURS})",
     )
     parser.add_argument(
         "--summary-file",
@@ -399,6 +406,8 @@ def main() -> None:
         "--dry-run", action="store_true", help="Report the plan without acting"
     )
     args: argparse.Namespace = parser.parse_args()
+    if args.cooldown_hours < 0:
+        parser.error("--cooldown-hours must be non-negative")
 
     token: str | None = os.environ.get("GITHUB_TOKEN")
     if not token:
@@ -406,6 +415,7 @@ def main() -> None:
         sys.exit(1)
 
     since: str = since_timestamp(args.since_hours)
+    cooldown_cutoff: str = since_timestamp(args.cooldown_hours)
     client: GitHubClient = GitHubClient(token)
     targets: list[CheckTarget] = load_targets(args.targets)
 
@@ -413,7 +423,7 @@ def main() -> None:
         actions: list[Action] = plan_actions(
             targets,
             fetch_issues(client, args.repo),
-            make_issue_probe(client, args.repo, since),
+            make_issue_probe(client, args.repo, cooldown_cutoff),
             args.limit,
         )
     except GitHubError as error:
