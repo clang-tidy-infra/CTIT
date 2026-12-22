@@ -123,6 +123,18 @@ class TestClangDiagnostics(unittest.TestCase):
                 files.append({"filename": SEMA})
                 self.assertEqual(new_clang_diagnostics(files), {})
 
+    def test_ignores_frontend_output_file_warning_even_with_c_tests(self):
+        """llvm/llvm-project#255145 needs a time report output directory."""
+        files = diagnostic_files(
+            '+def warn_fe_unable_to_open_time_report_file : Warning<"unable to open">,\n'
+            '+  InGroup<DiagGroup<"unable-to-open-time-report-file">>;',
+            "",
+            "Driver/time-report.c",
+            "Misc/time-passes.c",
+        )
+        files[0]["filename"] = SEMA.replace("Sema", "Frontend")
+        self.assertEqual(new_clang_diagnostics(files), {})
+
     def test_skips_other_languages_and_driver_only_tests(self):
         for test in (
             "Sema/foo.m",

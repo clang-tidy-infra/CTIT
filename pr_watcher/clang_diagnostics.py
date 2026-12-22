@@ -113,7 +113,9 @@ def new_clang_diagnostics(files: list[PullFile]) -> dict[str, str]:
         if not literal or literal in before.spellings:
             continue
         flag = literal.strip('"')
-        if diagnostic.startswith("warn_drv_") or any(
+        # Driver and frontend action diagnostics (backend, output files, etc.)
+        # don't describe C/C++ source that clang-tidy can check.
+        if diagnostic.startswith(("warn_drv_", "warn_fe_")) or any(
             _OTHER_LANGUAGE.search(name) for name in (diagnostic, group, flag)
         ):
             continue
