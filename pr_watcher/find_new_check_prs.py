@@ -72,6 +72,7 @@ class CheckTarget:
     check_name: CheckName
     language: str  # "cpp" or "c", mapped to the CTIT trigger label
     bugfix: bool = False  # the PR fixes an existing check
+    has_conflicts: bool = False
 
 
 def added_patch_blocks(patch: str) -> list[str]:
@@ -269,7 +270,9 @@ def collect_targets(
         # Only PRs that survived the filter cost this extra request; the search
         # result carries no head revision.
         details: dict[str, Any] = client.get(f"repos/{repo}/pulls/{number}")
-        if bugfix:
+        # Keep conflicted targets for the nightly summary even without a CI run.
+        has_conflicts = details.get("mergeable_state") == "dirty"
+        if bugfix and not has_conflicts:
             reason = bugfix_skip_reason(client, repo, details)
             if reason:
                 print(f"PR #{number}: skipping bugfix: {reason}")
@@ -285,6 +288,7 @@ def collect_targets(
                     check_name=check_name,
                     language=languages[check_name],
                     bugfix=bugfix,
+                    has_conflicts=has_conflicts,
                 )
             )
     # New checks go first so that bugfixes don't use up the nightly limit.

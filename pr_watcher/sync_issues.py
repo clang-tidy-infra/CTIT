@@ -168,6 +168,16 @@ def plan_actions(
 
     for target in targets:
         issue: IssueRef | None = index.get((target.pr_number, target.check_name))
+        if target.has_conflicts:
+            actions.append(
+                Action(
+                    SKIP,
+                    target,
+                    "GitHub reports merge conflicts (mergeable_state: dirty)",
+                    issue.number if issue else None,
+                )
+            )
+            continue
         if issue is None:
             kind, reason = CREATE, "no issue tracks this PR and check yet"
         elif issue.labels.isdisjoint(TRIGGER_LABELS.values()):
