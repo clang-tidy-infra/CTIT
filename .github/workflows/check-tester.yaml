@@ -160,6 +160,16 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Hide comments of earlier runs
+        if: github.event_name != 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+        run: python3 -m testers.hide_earlier_runs
+
       - name: Prepare LLVM submodule
         run: |
           git config --global --add safe.directory '*'

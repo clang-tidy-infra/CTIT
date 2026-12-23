@@ -39,6 +39,14 @@ class GitHubClient:
     def patch(self, path: str, payload: dict[str, Any]) -> Any:
         return self._request("PATCH", path, payload=payload)
 
+    def graphql(self, query: str, variables: dict[str, Any]) -> Any:
+        """Run a GraphQL query or mutation and return its data."""
+        response: Any = self.post("graphql", {"query": query, "variables": variables})
+        # GraphQL reports most failures with status 200.
+        if response.get("errors"):
+            raise GitHubError(f"GraphQL request failed: {response['errors']}")
+        return response["data"]
+
     def paginate(
         self,
         path: str,
