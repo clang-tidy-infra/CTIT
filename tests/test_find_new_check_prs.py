@@ -344,6 +344,23 @@ class TestCollectTargets(unittest.TestCase):
         )
         self.assertEqual(len(client.gets), 3)
 
+    def test_resolves_existing_warning_group_independently_of_bugfixes(self):
+        files = diagnostic_files(
+            PURE.replace("InvalidPureAttribute", "IgnoredAttributes")
+        )
+        client = FakePullClient({42: files})
+        targets = collect_targets(
+            client,
+            "llvm/llvm-project",
+            "since",
+            False,
+            diagnostic_groups={"IgnoredAttributes": "ignored-attributes"},
+        )
+        self.assertEqual(
+            [(t.check_name, t.head_sha, t.bugfix) for t in targets],
+            [("clang-diagnostic-ignored-attributes", "sha42", False)],
+        )
+
     def test_logs_skipped_analyzer_checker(self):
         td_patch = '@@ -1 +1 @@\n+def NoDeleteChecker : Checker<"NoDeleteChecker">,\n'
         docs_patch = "@@ -1 +1 @@\n+#### alpha.webkit.NoDeleteChecker\n"

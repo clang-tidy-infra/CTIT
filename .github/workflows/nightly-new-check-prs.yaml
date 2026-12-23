@@ -45,9 +45,8 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # Needed to find out which checks a bugfix changes.
+      # Resolve existing warning groups even when bugfix discovery is off.
       - name: Fetch LLVM
-        if: env.INCLUDE_BUGFIXES == 'true'
         run: git submodule update --init --depth 1 llvm-project
 
       - name: Find clang-tidy checks, analyzer checkers and Clang warnings
