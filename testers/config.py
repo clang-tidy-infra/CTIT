@@ -10,8 +10,6 @@ PROJECTS_DIR = "test_projects"
 
 @dataclass
 class Project:
-    """Project to run clang-tidy checks against."""
-
     name: str
     url: str
     commit: str

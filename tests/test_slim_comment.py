@@ -54,7 +54,6 @@ _AI_ANALYSIS = """\
 </details>
 """
 
-# Small enough to fit within the GitHub limit.
 SMALL_REPORT = _SUMMARY + "\n" + _PROJECT_DETAILS + "\n" + _AI_ANALYSIS
 
 
@@ -112,7 +111,6 @@ class TestSlimComment(unittest.TestCase):
             f"[Full per-project details in workflow artifacts]({ARTIFACT_URL})",
             result,
         )
-        # Nothing to say about notes the report never had.
         self.assertNotIn("notes are omitted", result)
         self.assertLessEqual(len(result), GITHUB_COMMENT_LIMIT)
 
@@ -184,7 +182,6 @@ class TestSlimCommentNotes(unittest.TestCase):
         self.assertLessEqual(len(result), GITHUB_COMMENT_LIMIT)
 
     def test_notes_and_ai_analysis_both_stripped(self):
-        # Stripping the notes alone is not enough.
         content = _SUMMARY + "\n" + _noted_details() + "\n" + _huge_ai(50_000)
         result = slim_comment(content, ARTIFACT_URL)
         self.assertNotIn("AI False-Positive Analysis", result)

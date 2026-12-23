@@ -15,9 +15,8 @@ _FRONTEND = re.compile(
     + r"Diagnostic(?:AST|Comment|Common|Frontend|Lex|Parse|Sema|Serialization)Kinds\.td"
 )
 
-# Keep simple flag literals (including c++), but hide punctuation and examples
-# inside messages, comments and TableGen code blocks such as Documentation.
 _FLAG = r'"(?!no-|(?:error|warning|remark|unknown|everything)")[a-zA-Z][a-zA-Z0-9+_-]*"'
+# Comments, strings and [{...}] blocks, which can contain example definitions.
 _NON_CODE = re.compile(
     r'//[^\n]*|/\*.*?(?:\*/|\Z)|\[\{.*?(?:\}\]|\Z)|"(?:\\.|[^"\\\n])*"', re.DOTALL
 )
@@ -39,7 +38,6 @@ def _code(text: str) -> str:
 
 
 def load_diagnostic_groups(llvm_dir: str | Path) -> dict[str, str]:
-    """Map each named DiagGroup of an LLVM checkout to its spelling."""
     code = _code((Path(llvm_dir) / GROUPS_TD).read_text(encoding="utf-8"))
     return {name: literal.strip('"') for name, literal in _GROUP.findall(code)}
 
@@ -49,7 +47,7 @@ class _Records:
     groups: dict[str, str] = field(default_factory=dict)
     spellings: set[str] = field(default_factory=set)
     definitions: set[str] = field(default_factory=set)
-    # Diagnostic ID -> (class, group identifier or quoted inline flag).
+    # Diagnostic ID -> (class, group name or quoted flag)
     warnings: dict[str, tuple[str, str]] = field(default_factory=dict)
 
     def read(self, text: str, groups_file: bool) -> None:
@@ -58,7 +56,7 @@ class _Records:
         if groups_file:
             self.groups.update(_GROUP.findall(code))
         else:
-            # A hunk can end before the old InGroup or even the message.
+            # A hunk can cut a definition short.
             self.definitions.update(_DEFINITION.findall(code))
             for diagnostic, kind, group, literal in _WARNING.findall(code):
                 self.warnings[diagnostic] = (kind, group or literal)
@@ -70,7 +68,7 @@ def _records(files: list[PullFile]) -> tuple[_Records, _Records]:
         path = entry.get("filename", "")
         if path != GROUPS_TD and not _FRONTEND.fullmatch(path):
             continue
-        # Reconstruct each side with context, never joining unrelated hunks.
+        # Hunks are read separately so that no match spans two of them.
         for hunk in re.split(
             r"^@@[^\n]*\n", entry.get("patch") or "", flags=re.MULTILINE
         )[1:]:
@@ -84,7 +82,7 @@ def _records(files: list[PullFile]) -> tuple[_Records, _Records]:
 
 
 def _language(files: list[PullFile]) -> str | None:
-    """Use the test languages as evidence when the diagnostic name is generic."""
+    """Return None if the PR only tests other languages."""
     languages: set[str] = set()
     for entry in files:
         path = entry.get("filename", "")
@@ -109,7 +107,6 @@ def _language(files: list[PullFile]) -> str | None:
 def new_clang_diagnostics(
     files: list[PullFile], known_groups: dict[str, str] | None = None
 ) -> dict[str, str]:
-    """Map new flags and new Warning definitions to CTIT trigger languages."""
     before, after = _records(files)
     if not after.warnings:
         return {}
@@ -126,13 +123,11 @@ def new_clang_diagnostics(
         new_warning = kind == "Warning" and diagnostic not in before.definitions
         if not new_flag and not new_warning:
             continue
-        # A PR can change a group's spelling. Prefer its definition to the
-        # pinned one and never guess a flag by splitting the identifier.
+        # The PR may redefine the group.
         flag = literal.strip('"') if literal else (known_groups or {}).get(group)
         if not flag:
             continue
-        # Driver and frontend action diagnostics (backend, output files, etc.)
-        # don't describe C/C++ source that clang-tidy can check.
+        # Driver and output diagnostics don't come from checked code.
         if diagnostic.startswith(("warn_drv_", "warn_fe_")) or any(
             _OTHER_LANGUAGE.search(name) for name in (diagnostic, group, flag)
         ):

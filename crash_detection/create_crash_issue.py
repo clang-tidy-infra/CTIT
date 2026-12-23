@@ -16,7 +16,6 @@ def _read_file(path: str) -> str:
 
 
 def _trim_profile_to_top_n(profile: str, n: int = 15) -> str:
-    """Keep only the top N checks by wall time from a profile markdown."""
     lines = profile.split("\n")
     header_lines = []
     data_lines = []

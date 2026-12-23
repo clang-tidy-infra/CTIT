@@ -1,9 +1,4 @@
-"""Toolchain profiles: an installed Clang and C++ standard library to test with.
-
-A profile is a JSON file that selects an already installed Clang compiler and
-C++ standard library. It only changes how test projects are configured and
-built; the clang-tidy binary under test stays the same.
-"""
+"""Toolchain profiles: an installed Clang and C++ standard library to test with."""
 
 import hashlib
 import json
@@ -19,7 +14,6 @@ NAME_RE = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def is_clang(compiler: str) -> bool:
-    """Check if a compiler path/name is clang-based."""
     return "clang" in os.path.basename(compiler)
 
 
@@ -38,29 +32,20 @@ class Toolchain:
 
     @property
     def key(self) -> str:
-        """The name plus a hash of every field, unique per configuration."""
         canonical = json.dumps(self.fields(), sort_keys=True)
         digest = hashlib.sha256(canonical.encode()).hexdigest()[:12]
         return f"{self.name}-{digest}"
 
     def cxx_flags(self) -> list[str]:
-        """Flags selecting the C++ headers; C compiles do not get them.
-
-        CMake also passes CMAKE_CXX_FLAGS to C++ link lines. Link-only flags
-        go to linker_flags(), because Clang warns about them when compiling.
-        """
+        """Link-only flags go to linker_flags(): Clang warns about them when compiling."""
         if self.stdlib == "libstdc++":
             return [f"--gcc-install-dir={self.gcc_install_dir}"]
         return ["-nostdinc++", "-isystem", str(self.include_dir)]
 
     def linker_flags(self) -> list[str]:
-        """Flags that link and run against the selected library directory.
-
-        Clang ignores -stdlib when linking C, and CMake's feature checks see
-        these flags, unlike CMAKE_CXX_STANDARD_LIBRARIES.
-        """
         flags = [f"-L{self.library_dir}", f"-Wl,-rpath,{self.library_dir}"]
         if self.stdlib == "libc++":
+            # LLVM objects reference libc++abi directly.
             flags = ["-stdlib=libc++", *flags, "-lc++abi"]
         return flags
 
@@ -78,7 +63,6 @@ class Toolchain:
 
 
 def load_toolchain(path: str) -> Toolchain:
-    """Read and validate a profile; raises ValueError describing every problem."""
     with open(path) as f:
         data = json.load(f)
     stdlib = data.get("stdlib") if isinstance(data, dict) else None
@@ -117,10 +101,7 @@ def load_toolchain(path: str) -> Toolchain:
 
 
 def write_record(directory: str, toolchain: Toolchain | None) -> None:
-    """Record which profile produced the builds or logs in a directory.
-
-    The default toolchain has no record, so a stale one is removed.
-    """
+    """The default toolchain has no record, so a stale one is removed."""
     path = os.path.join(directory, RECORD_FILE)
     if toolchain is None:
         if os.path.exists(path):
@@ -134,7 +115,6 @@ def write_record(directory: str, toolchain: Toolchain | None) -> None:
 
 
 def read_record(directory: str) -> dict[str, str] | None:
-    """The profile recorded in a directory, or None for the default toolchain."""
     path = os.path.join(directory, RECORD_FILE)
     if not os.path.isfile(path):
         return None

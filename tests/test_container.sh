@@ -1,8 +1,6 @@
 #!/bin/bash
 set -euo pipefail
 
-# Written in shell so CI can run it without Python dependencies.
-
 IMAGE="${1:-ctit-runner}"
 
 echo "Testing container image: $IMAGE"

@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Post the daily clang-tidy check timings as a comment on a tracking issue.
-
-Each run adds one comment to the open issue labelled ``check-timings`` and
-opens that issue if there is none. The comment compares the timings with the
-previous comment on the issue, so the issue is also the history of timings.
-"""
+"""Post the daily clang-tidy check timings as a comment on a tracking issue."""
 
 from __future__ import annotations
 
@@ -27,24 +22,20 @@ TRACKING_LABEL = "check-timings"
 TRACKING_TITLE = "Daily check timings"
 WORKFLOW_FILE = "daily-check-timings.yaml"
 LLVM_REPO_URL = "https://github.com/llvm/llvm-project"
-# A change is notable only above both thresholds. Between two consecutive runs
-# on the same runner, checks drifted by about 2% (at most ~13%), and the
-# slowest checks by up to ~35 s.
+# Both must be exceeded: runs drift by up to ~13%, slow checks by up to ~35 s.
 NOTABLE_PERCENT = 10.0
 NOTABLE_SECONDS = 10.0
 
 _MARKER_RE: re.Pattern[str] = re.compile(r"<!-- ctit-check-timings (\{.*?\}) -->")
 _DATE_RE: re.Pattern[str] = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SHA_RE: re.Pattern[str] = re.compile(r"^[0-9a-f]{7,40}$")
-# The table with every check is also how the next run reads these timings.
+# The next run parses this table.
 _TABLE_HEADER = "| Check | Wall time (s) | % of total | Change |"
 _ROW_RE: re.Pattern[str] = re.compile(r"^\| `([^`|]+)` \| (\d+(?:\.\d+)?) \|")
 
 
 @dataclass(frozen=True)
 class TimingsRecord:
-    """One run's check timings, as written to and read back from a comment."""
-
     date: str
     llvm_revision: str
     runner: str
@@ -56,13 +47,12 @@ def format_marker(record: TimingsRecord) -> str:
     meta: str = json.dumps(
         {"date": record.date, "llvm": record.llvm_revision, "runner": record.runner}
     )
-    # Escaped so a runner name cannot end the HTML comment early.
+    # A runner name must not end the HTML comment.
     meta = meta.replace("<", "\\u003c").replace(">", "\\u003e")
     return f"<!-- ctit-check-timings {meta} -->"
 
 
 def parse_comment(body: str, url: str | None = None) -> TimingsRecord | None:
-    """Read the record back from a comment written by ``build_comment``."""
     match: re.Match[str] | None = _MARKER_RE.search(body)
     if not match:
         return None
@@ -87,7 +77,7 @@ def parse_comment(body: str, url: str | None = None) -> TimingsRecord | None:
     if not timings:
         return None
 
-    # Anyone can comment on the issue, so only trust well-formed values.
+    # Another bot may have written the comment.
     date: str = str(meta.get("date", ""))
     llvm_revision: str = str(meta.get("llvm", "")).lower()
     return TimingsRecord(
@@ -120,10 +110,7 @@ def _is_notable(previous: float, current: float) -> bool:
 def notable_changes(
     previous: dict[str, float], current: dict[str, float]
 ) -> list[tuple[str, float | None, float | None]]:
-    """Return (check, previous, current) for added, removed and notable checks.
-
-    The biggest absolute changes come first.
-    """
+    """Return (check, previous, current) rows, biggest changes first."""
     rows: list[tuple[str, float | None, float | None]] = []
     for check in sorted(previous.keys() | current.keys()):
         before: float | None = previous.get(check)
@@ -266,7 +253,6 @@ def _memory_gib() -> float | None:
 
 
 def describe_machine() -> str:
-    """Describe the hardware the timings were measured on."""
     parts: list[str] = [f"{platform.system()} {platform.machine()}"]
     model: str | None = _cpu_model()
     if model:
@@ -292,8 +278,7 @@ def find_tracking_issue(client: GitHubClient, repo: str) -> dict[str, Any] | Non
 def fetch_latest_record(
     client: GitHubClient, repo: str, issue: dict[str, Any]
 ) -> TimingsRecord | None:
-    """Return the newest timings a bot posted on the issue."""
-    # Comments are listed oldest first, so walk the pages from the last one.
+    # Comments are listed oldest first.
     last_page: int = max(1, math.ceil(issue.get("comments", 0) / PAGE_SIZE))
     for page in range(last_page, 0, -1):
         comments: list[dict[str, Any]] = client.get(
@@ -377,7 +362,6 @@ def main() -> None:
         date=datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
         llvm_revision=args.llvm_revision.lower(),
         runner=args.runner,
-        # Rounded like the comment, so the next run compares the same numbers.
         timings={
             check: round(wall, 2) for check, wall in combine_profiles(profiles).items()
         },

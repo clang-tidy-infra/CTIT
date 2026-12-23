@@ -550,7 +550,6 @@ class TestWriteProjectDetails(unittest.TestCase):
         self.assertIn("proj Details (0 warnings, 0 errors, 3 crashes)", output)
         self.assertIn("**`check-a`** - 2 crash(es)", output)
         self.assertIn("**`check-b`** - 1 crash(es)", output)
-        # Only the first occurrence of a check is shown.
         self.assertNotIn("Stack dump: a again", output)
 
     def test_crash_details_are_capped(self):
@@ -931,7 +930,6 @@ class TestGenerateReport(unittest.TestCase):
                 report.index("## Changes against baseline"),
                 report.index(RESULTS_MARKER),
             )
-            # Everything after the changes is collapsed.
             sections = [
                 report.index(f"<summary><strong>{title}</strong></summary>")
                 for title in (

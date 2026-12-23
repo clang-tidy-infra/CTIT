@@ -257,8 +257,6 @@ class TestSearchRecentPrs(unittest.TestCase):
 
 
 class FakePullClient:
-    """Serves one search hit per PR, its files, its head revision and its CI result."""
-
     def __init__(self, files_by_pr, linux_ci="success", mergeable_state="unknown"):
         self.files_by_pr = files_by_pr
         self.linux_ci = linux_ci

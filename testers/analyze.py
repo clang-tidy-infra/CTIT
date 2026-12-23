@@ -16,13 +16,12 @@ from testers.toolchain import Toolchain, is_clang, write_record
 DEFAULT_CLANG_TIDY_BIN = "clang-tidy"
 DEFAULT_LOG_DIR = "logs"
 
-# run-clang-tidy progress lines, e.g. "[  1/165]"; they go to progress.log.
+# e.g. "[  1/165]"
 _PROGRESS_RE = re.compile(r"^\[\s*\d+/\d+\]|^Running clang-tidy in ")
-# run-clang-tidy prints this and exits before analyzing any file when clang-tidy
-# cannot start, e.g. when no check matches -checks or the config is invalid.
+# Printed e.g. when no check matches or the config is invalid.
 STARTUP_FAILURE = "Unable to run clang-tidy."
 
-# Written into a profile's build directory once its configure and build succeed.
+# Written after a successful configure and build.
 CONFIGURED_MARKER = "ctit-configured"
 
 ANALYSIS_CONFIG_FIELDS = {
@@ -41,8 +40,6 @@ _LIFETIME_EXPERIMENTAL = "lifetime-safety-experimental"
 
 @dataclass
 class AnalysisConfig:
-    """Analysis settings for a single project."""
-
     name: str
     cmake_source_subdir: str | None = None
     cmake_flags: list[str] = field(default_factory=list)
@@ -54,7 +51,6 @@ class AnalysisConfig:
 def get_analysis_configs(
     config_path: str = CONFIG_FILE,
 ) -> dict[str, AnalysisConfig]:
-    """Load analysis configs from projects.json."""
     with open(config_path) as f:
         data = json.load(f)
 
@@ -66,12 +62,7 @@ def get_analysis_configs(
 
 
 def needs_static_analyzer(check_name: str) -> bool:
-    """Whether the -checks glob enables any clang-analyzer-* check.
-
-    As in clang-tidy, a later pattern overrides an earlier one, so
-    ``*,-clang-analyzer-*`` enables none. A positive pattern counts if it can
-    match an analyzer check, a negative one only if it matches all of them.
-    """
+    """As in clang-tidy, a later pattern overrides an earlier one."""
     enabled = False
     for pattern in check_name.split(","):
         pattern = pattern.strip()
@@ -89,7 +80,6 @@ def needs_static_analyzer(check_name: str) -> bool:
 
 
 def names_compiler_warnings(check_name: str) -> bool:
-    """Whether the -checks glob names a Clang warning, e.g. clang-diagnostic-shadow."""
     return any(
         check.startswith(DIAGNOSTIC_PREFIX) and check != f"{DIAGNOSTIC_PREFIX}error"
         for check in map(str.strip, check_name.split(","))
@@ -97,7 +87,6 @@ def names_compiler_warnings(check_name: str) -> bool:
 
 
 def find_run_tidy_script() -> str | None:
-    """Try to find run-clang-tidy script in PATH."""
     for name in ("run-clang-tidy", "run-clang-tidy.py"):
         path = shutil.which(name)
         if path:
@@ -106,7 +95,7 @@ def find_run_tidy_script() -> str | None:
 
 
 def remove_clang_tidy_configs(source_dir: str) -> None:
-    """Remove .clang-tidy files to prevent them from overriding check settings."""
+    """They would override the settings of the tested check."""
     for root, _dirs, files in os.walk(source_dir):
         for name in files:
             if name == ".clang-tidy":
@@ -114,12 +103,10 @@ def remove_clang_tidy_configs(source_dir: str) -> None:
 
 
 def _resolve_compiler(env_var: str, fallback: str) -> str:
-    """Resolve which compiler CMake would use: env var, then PATH lookup."""
     return os.environ.get(env_var) or shutil.which(fallback) or fallback
 
 
 def check_clang_compiler() -> None:
-    """Verify that the C/C++ compiler is clang-based."""
     cc = _resolve_compiler("CC", "cc")
     cxx = _resolve_compiler("CXX", "c++")
 
@@ -136,21 +123,18 @@ def check_clang_compiler() -> None:
 
 
 def build_dir_for(source_dir: str, toolchain: Toolchain | None) -> str:
-    """Default builds use build/; each toolchain profile gets build-ctit/<key>."""
     if toolchain is None:
         return os.path.join(source_dir, "build")
     return os.path.join(source_dir, "build-ctit", toolchain.key)
 
 
 def is_configured(build_dir: str) -> bool:
-    """Whether a profile build succeeded and produced a compilation database."""
     return os.path.isfile(os.path.join(build_dir, CONFIGURED_MARKER)) and (
         os.path.isfile(os.path.join(build_dir, "compile_commands.json"))
     )
 
 
 def configure_cmake(source_dir: str, build_dir: str, extra_flags: list[str]) -> None:
-    """Run cmake configure with Ninja generator."""
     os.makedirs(build_dir, exist_ok=True)
 
     cmd = [
@@ -176,7 +160,6 @@ def configure_cmake(source_dir: str, build_dir: str, extra_flags: list[str]) -> 
 
 
 def build_project(build_dir: str, targets: list[str]) -> None:
-    """Build specific project targets. Does nothing if targets is empty."""
     if not targets:
         return
     subprocess.run(["ninja", "-C", build_dir] + targets, check=True)
@@ -184,15 +167,13 @@ def build_project(build_dir: str, targets: list[str]) -> None:
 
 def _warning_groups(name: str) -> list[str]:
     if name in _LEVEL_DIAGNOSTICS:
-        # These have no warning option; -Werror would promote warnings.
+        # Not warning flags; -Werror would turn warnings into errors.
         return []
     if name.startswith(_LIFETIME_EXPERIMENTAL):
         return [_LIFETIME_EXPERIMENTAL]
     if name.startswith("lifetime-safety"):
-        # Enable the known parent group; -checks retains the output filter.
-        # It leaves out the experimental warnings, which add facts to the same
-        # analysis, so enable those only if a prefix of the glob matches their
-        # group name, e.g. lifetime-safety-*-invalidation.
+        # The experimental warnings are a separate group. Enable it only if the
+        # glob can match it, e.g. lifetime-safety-*-invalidation.
         groups = ["lifetime-safety-all"]
         if any(
             fnmatchcase(_LIFETIME_EXPERIMENTAL, name[:end])
@@ -205,7 +186,6 @@ def _warning_groups(name: str) -> list[str]:
 
 
 def check_flags(check_name: str) -> list[str]:
-    """Return the run-clang-tidy flags the enabled checks need to report anything."""
     flags: list[str] = []
     for check in check_name.split(","):
         check = check.strip()
@@ -231,10 +211,7 @@ def run_clang_tidy(
     skip_headers: bool = False,
     profile: bool = False,
 ) -> bool:
-    """Run run-clang-tidy.py and save output to log file.
-
-    Return False if clang-tidy did not start, so no check ran.
-    """
+    """Return False if clang-tidy did not start."""
     cmd = [
         "python3",
         "-u",
@@ -294,7 +271,6 @@ def configure_project(
     source_dir: str,
     toolchain: Toolchain | None = None,
 ) -> None:
-    """Configure and build a single project."""
     source_dir = os.path.abspath(source_dir)
     build_dir = build_dir_for(source_dir, toolchain)
 
@@ -305,11 +281,11 @@ def configure_project(
     cmake_flags = config.cmake_flags
     marker = os.path.join(build_dir, CONFIGURED_MARKER)
     if toolchain is not None:
-        # A failed reconfiguration must not leave the previous success behind.
+        # A failed reconfigure must not look successful.
         if os.path.exists(marker):
             os.remove(marker)
         write_record(build_dir, toolchain)
-        # Last, so the profile wins over project-wide compiler and linker flags.
+        # Last, to override the project's flags.
         cmake_flags = cmake_flags + toolchain.cmake_flags()
 
     print(f"[{project.name}] Configuring...")
@@ -326,7 +302,6 @@ def configure(
     config_path: str = CONFIG_FILE,
     toolchain: Toolchain | None = None,
 ) -> None:
-    """Configure all projects (cmake + build targets)."""
     if toolchain is None:
         check_clang_compiler()
     else:
@@ -354,10 +329,7 @@ def analyze_project(
     profile: bool = False,
     toolchain: Toolchain | None = None,
 ) -> bool:
-    """Run clang-tidy analysis on a single project.
-
-    Return False if clang-tidy did not start.
-    """
+    """Return False if clang-tidy did not start."""
     source_dir = os.path.abspath(source_dir)
     build_dir = build_dir_for(source_dir, toolchain)
     log_file = os.path.join(log_dir, f"{project.name}.log")
@@ -394,7 +366,6 @@ def analyze(
     profile: bool = False,
     toolchain: Toolchain | None = None,
 ) -> None:
-    """Run clang-tidy analysis on all configured projects."""
     if not shutil.which(clang_tidy_bin) and not os.path.isfile(clang_tidy_bin):
         print(
             f"Error: clang-tidy binary not found: {clang_tidy_bin}",

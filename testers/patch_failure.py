@@ -9,7 +9,7 @@ MAX_FILES = 10
 
 
 def failed_files(errors: str) -> list[str]:
-    """Git can name the same path in both a failed hunk and a file error."""
+    """Git can report the same file twice."""
     paths: dict[str, None] = {}
     for line in errors.splitlines():
         match = re.fullmatch(r"error: patch failed: (.+):\d+", line) or re.fullmatch(
@@ -25,7 +25,7 @@ def failed_files(errors: str) -> list[str]:
 def format_patch_failure(env: Mapping[str, str], errors: str) -> str:
     stage = env["PATCH_FAILURE"]
     run = f"https://github.com/{env['REPO']}/actions/runs/{env['RUN_ID']}"
-    # Only link an LLVM PR, never arbitrary Markdown from the issue body.
+    # Never link arbitrary Markdown from the issue body.
     match = re.fullmatch(
         r"(?:https?://)?(?:www\.)?github\.com/llvm/llvm-project/pull/([0-9]+)/?",
         env["PR_LINK"],

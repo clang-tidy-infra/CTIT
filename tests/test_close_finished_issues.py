@@ -16,8 +16,6 @@ from pr_watcher.github_api import GitHubError
 
 
 class FakeClient:
-    """Serves pull requests and issues, and records what was written."""
-
     def __init__(self, pulls=None, issues=None, fail_paths=()):
         self.pulls = pulls or {}
         self.issues = issues or []

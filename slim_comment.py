@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
 """Trim issue.md to fit GitHub's comment size limit.
 
-Algorithm:
-  1. If content fits within limit -> return as-is.
-  2. If too long -> strip the notes of each diagnostic.
-  3. If still too long -> also strip AI analysis.
-  4. If still too long -> strip the diagnostics, keeping the summary tables.
+Drops the diagnostic notes, then the AI analysis, then the diagnostics.
 """
 
 import argparse
@@ -23,7 +19,6 @@ _NOTES_PATTERN = re.compile(
 
 
 def _find_details_blocks(text: str) -> list[tuple[int, int]]:
-    """Return (start, end) index pairs for every top-level <details> block."""
     spans: list[tuple[int, int]] = []
     depth = 0
     start = 0
@@ -40,7 +35,6 @@ def _find_details_blocks(text: str) -> list[tuple[int, int]]:
 
 
 def _remove_spans(text: str, spans: list[tuple[int, int]]) -> str:
-    """Return *text* with the given (start, end) ranges removed."""
     if not spans:
         return text
     parts: list[str] = []
@@ -53,7 +47,6 @@ def _remove_spans(text: str, spans: list[tuple[int, int]]) -> str:
 
 
 def _strip_notes(text: str) -> str:
-    """Return *text* without diagnostic notes, saying so if it had any."""
     stripped, count = _NOTES_PATTERN.subn("", text)
     if not count:
         return text
@@ -64,7 +57,6 @@ def _strip_notes(text: str) -> str:
 
 
 def slim_comment(content: str, artifact_url: str) -> str:
-    """Return content slimmed to fit within GITHUB_COMMENT_LIMIT."""
     if len(content) <= GITHUB_COMMENT_LIMIT:
         return content
 
@@ -88,7 +80,6 @@ def slim_comment(content: str, artifact_url: str) -> str:
     if len(slimmed) <= GITHUB_COMMENT_LIMIT:
         return slimmed
 
-    # If still too long, keep only what comes before the diagnostics.
     end = results.find(DIAGNOSTICS_MARKER)
     if end == -1:
         end = results.find("<details>")

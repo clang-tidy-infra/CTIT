@@ -15,17 +15,14 @@ from typing import TypeAlias
 
 _TIDY_ROOT = "clang-tools-extra/clang-tidy/"
 _UTILS_ROOT = f"{_TIDY_ROOT}utils/"
-# Matches clang-tools-extra/clang-tidy/<module>/<Name>Check.{cpp,h}.
 _CHECK_FILE_RE: re.Pattern[str] = re.compile(
     rf"^{re.escape(_TIDY_ROOT)}([^/]+)/([^/]+Check)\.(?:cpp|h)$"
 )
-# Matches registerCheck<Type>("check-name"), including clang-format line wraps.
 _REGISTER_RE: re.Pattern[str] = re.compile(
     r"registerCheck\s*<\s*([^>]+?)\s*>\s*\(\s*\"([^\"]+)\"",
     re.DOTALL,
 )
-# File names do not always match the registered class, e.g.
-# HeaderGuardCheck.cpp -> LLVMHeaderGuardCheck, FloatTypesCheck.h -> RuntimeFloatCheck.
+# Class and file names can differ: HeaderGuardCheck.cpp, LLVMHeaderGuardCheck.
 _CLASS_DECL_RE: re.Pattern[str] = re.compile(
     r"\b(?:class|struct)\s+"
     r"(?:[A-Za-z_]\w*\s+)*"
@@ -34,18 +31,13 @@ _CLASS_DECL_RE: re.Pattern[str] = re.compile(
 
 
 GitRev: TypeAlias = str
-CheckName: TypeAlias = str  # e.g. "modernize-use-auto"
-ClassName: TypeAlias = str  # e.g. "UseAutoCheck"
-ModuleName: TypeAlias = str  # e.g. "modernize"
-TidyPath: TypeAlias = (
-    str  # e.g. "clang-tools-extra/clang-tidy/modernize/UseAutoCheck.cpp"
-)
-# (module, class_name) -> check names
+CheckName: TypeAlias = str
+ClassName: TypeAlias = str
+ModuleName: TypeAlias = str
+TidyPath: TypeAlias = str
 ChecksByClass: TypeAlias = dict[tuple[ModuleName, ClassName], set[CheckName]]
 
 
-# registerCheck<UseAutoCheck>("modernize-use-auto")
-# becomes module="modernize", class_name="UseAutoCheck", check_name="modernize-use-auto".
 @dataclass(frozen=True)
 class Registration:
     module: ModuleName
@@ -55,8 +47,6 @@ class Registration:
 
 @dataclass
 class SelectionResult:
-    """Summary printed by CI for one ``base..head`` range."""
-
     base: GitRev
     head: GitRev
     changed_checks: set[CheckName] = field(default_factory=set)
@@ -64,14 +54,12 @@ class SelectionResult:
 
 
 def format_clang_tidy_checks(checks: set[CheckName]) -> str:
-    """Return a clang-tidy ``-checks=`` value, e.g. ``-*,modernize-use-auto``."""
     if not checks:
         return ""
     return "-*," + ",".join(sorted(checks))
 
 
 def format_ci_output(result: SelectionResult) -> str:
-    """Format the step outputs and append them to $GITHUB_OUTPUT when it is set."""
     check_name: str = ",".join(sorted(result.changed_checks))
     checks: str = format_clang_tidy_checks(result.changed_checks)
     utils: str = ",".join(sorted(result.changed_utils))
@@ -122,7 +110,6 @@ def _read_file(repo: str, revision: GitRev, path: TidyPath) -> str | None:
 
 
 def parse_registrations(source: str, module_file: TidyPath) -> set[Registration]:
-    """Parse check registrations from one ``*TidyModule.cpp`` source file."""
     module: ModuleName = module_file[len(_TIDY_ROOT) :].split("/", 1)[0]
     registrations: set[Registration] = set()
     type_name: str
@@ -174,7 +161,6 @@ def _changed_tidy_paths(repo: str, base: GitRev, head: GitRev) -> list[TidyPath]
 
 
 def _check_classes(repo: str, revision: GitRev, path: TidyPath) -> set[ClassName]:
-    """Find check class names declared by a concrete check file."""
     stem: str
     extension: str
     stem, extension = posixpath.splitext(posixpath.basename(path))
@@ -206,7 +192,6 @@ def _checks_for_path(
 
 
 def check_resolver(repo: str, revision: GitRev) -> Callable[[TidyPath], set[CheckName]]:
-    """Return a function that finds the checks implemented in a given file."""
     checks_by_class: ChecksByClass = _checks_by_class(repo, revision)
     if not checks_by_class:
         raise RuntimeError(
@@ -216,7 +201,6 @@ def check_resolver(repo: str, revision: GitRev) -> Callable[[TidyPath], set[Chec
 
 
 def select_modified_checks(repo: str, base: GitRev, head: GitRev) -> SelectionResult:
-    """Return checks and utils that changed in ``base..head``."""
     repo = os.path.abspath(repo)
     resolved_base: GitRev = _resolve_revision(repo, base)
     resolved_head: GitRev = _resolve_revision(repo, head)

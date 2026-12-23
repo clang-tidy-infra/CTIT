@@ -13,7 +13,7 @@ updates:
     groups:
       dev-dependencies:
         patterns:
-          - "*" # Groups all updates into single PR per ecosystem
+          - "*"
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -28,7 +28,7 @@ updates:
     groups:
       actions:
         patterns:
-          - "*" # Groups all updates into single PR per ecosystem
+          - "*"
 
   - package-ecosystem: "docker"
     directory: ".github/workflows/containers/"
@@ -43,4 +43,4 @@ updates:
     groups:
       actions:
         patterns:
-          - "*" # Groups all updates into single PR per ecosystem
+          - "*"

@@ -10,11 +10,11 @@ from dataclasses import dataclass, field
 CRASH_PATTERN = re.compile(
     r"Stack dump:|PLEASE submit a bug report to https|LLVM ERROR:|Assertion `"
 )
-# A killed process can print nothing but this, without any LLVM crash banner.
+# May be the only sign of a crash.
 SEGFAULT_PATTERN = re.compile(r"Segmentation fault")
-# Pattern for lines such as "ASTMatcher: Processing '<check>' against:".
+# e.g. "ASTMatcher: Processing '<check>' against:"
 _PROCESSING_PATTERN = re.compile(r"(?:Processing|Matching) '([^']+)' against")
-# Stack dump item 1 describes the phase when the crash occurred.
+# Item 1 of a stack dump names the crash phase.
 _STACK_PHASE = re.compile(r"^\s*1\.\s+(.+)$")
 MAX_CRASH_LINES = 30
 UNKNOWN_CHECK = "unknown"
@@ -23,18 +23,12 @@ _PREFERRED_PROJECT = "llvm-project"
 
 @dataclass
 class Crash:
-    """A single crash occurrence with the log lines that describe it."""
-
     check: str
     lines: list[str]
 
 
 def check_from_context(context: list[str]) -> str:
-    """Extract the crashing check name from the stack dump context.
-
-    Falls back to the stack dump phase (item 1) when no ASTMatcher check is
-    present, which happens for crashes during parsing or preprocessing.
-    """
+    """Fall back to the stack dump phase for crashes outside of checks."""
     for line in context:
         m = _PROCESSING_PATTERN.search(line)
         if m:
@@ -47,11 +41,6 @@ def check_from_context(context: list[str]) -> str:
 
 
 def find_crashes_in_lines(lines: list[str]) -> list[Crash]:
-    """Return every crash found in *lines*, in the order they occurred.
-
-    Each crash keeps up to MAX_CRASH_LINES log lines from its trigger, enough
-    for the stack dump to name the file and the crashing check.
-    """
     crashes: list[Crash] = []
     i = 0
     while i < len(lines):
@@ -66,7 +55,6 @@ def find_crashes_in_lines(lines: list[str]) -> list[Crash]:
 
 
 def group_by_check(crashes: list[Crash]) -> dict[str, list[Crash]]:
-    """Group crashes by the check they were attributed to."""
     grouped: dict[str, list[Crash]] = {}
     for crash in crashes:
         grouped.setdefault(crash.check, []).append(crash)
@@ -82,12 +70,11 @@ class _CrashExample:
 @dataclass
 class _CheckCrashes:
     count: int = 0
-    # At most one example per project to avoid storing thousands of duplicates.
+    # At most one per project.
     examples: list[_CrashExample] = field(default_factory=list)
 
 
 def _parse_log(path: str) -> dict[str, list[Crash]]:
-    """Return {check_name: [crashes]} for one log file."""
     try:
         with open(path) as f:
             lines = f.readlines()
@@ -102,7 +89,6 @@ def _parse_log(path: str) -> dict[str, list[Crash]]:
 
 
 def find_crashes(log_dir: str) -> dict[str, _CheckCrashes]:
-    """Aggregate crashes across all log files, keyed by check name."""
     try:
         names = sorted(f for f in os.listdir(log_dir) if f.endswith(".log"))
     except OSError as e:
@@ -112,7 +98,7 @@ def find_crashes(log_dir: str) -> dict[str, _CheckCrashes]:
     crashes: dict[str, _CheckCrashes] = {}
 
     for name in names:
-        project = name[:-4]  # strip .log
+        project = name.removesuffix(".log")
         per_check = _parse_log(os.path.join(log_dir, name))
         for check, occurrences in per_check.items():
             info = crashes.setdefault(check, _CheckCrashes())

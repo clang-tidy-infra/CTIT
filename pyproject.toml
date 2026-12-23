@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ctit"
-dynamic = ["version"]  # From the git tag, see [tool.setuptools_scm]
+dynamic = ["version"]
 description = "Test clang-tidy checks against real-world C and C++ projects"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -66,7 +66,6 @@ packages = ["crash_detection", "testers"]
 [tool.setuptools.package-data]
 testers = ["projects.json"]
 
-# Releases are tagged vX.Y.Z; untagged commits get a .devN version.
 [tool.setuptools_scm]
 
 [tool.black]
@@ -76,8 +75,8 @@ target-version = ["py310"]
 [tool.ruff]
 target-version = "py310"
 lint.ignore = [
-    "E501", # ignore formatting, use black
-    "I001", # ignore imports, use black
+    "E501", # black handles line length
+    "I001", # import order is not enforced
 ]
 exclude = [
     "llvm-project",

@@ -23,12 +23,9 @@ class ParseResult:
 
 
 def _analyzer_option(check_name: str, key: str, value: str) -> tuple[str, str]:
-    """Return the CheckOptions key and value of a static analyzer option.
+    """Options use ``<checker>:<option>``; clang-tidy silently drops ``<checker>.<option>``.
 
-    clang-tidy hands ``clang-analyzer-<checker>:<option>`` to the analyzer and
-    silently drops ``<checker>.<option>``. An option can belong to another
-    checker, such as the modeling checker behind the tested one, so a line may
-    name it: ``unix.DynamicMemoryModeling:Optimistic: true``.
+    A line may name another checker: ``unix.DynamicMemoryModeling:Optimistic: true``.
     """
     # Checker names always contain a dot, option names never do.
     if "." not in key:
@@ -43,7 +40,6 @@ def _looks_like_pr_link(token: str) -> bool:
 
 
 def _parse_profile(lines: list[str]) -> str:
-    """Read the optional '/profile NAME' line."""
     commands = [line.split() for line in lines if line.split()[0] == "/profile"]
     if not commands:
         return ""
@@ -56,7 +52,6 @@ def _parse_profile(lines: list[str]) -> str:
 
 
 def parse_body(body: str) -> ParseResult:
-    """Parse an issue body into the PR link, check name, and clang-tidy config."""
     body = body.strip()
     if not body:
         raise ValueError("Empty body")
@@ -65,7 +60,6 @@ def parse_body(body: str) -> ParseResult:
     if not lines:
         raise ValueError("No valid lines found")
 
-    # Parse first line: [PR_URL] CHECK_NAME
     first_line: str = lines[0]
     parts: list[str] = first_line.split()
     pr_link: str = ""
@@ -77,7 +71,6 @@ def parse_body(body: str) -> ParseResult:
 
     check_name: str = parts[0]
 
-    # Parse options [OPTION_NAME]: [VALUE]
     check_options: dict[str, str] = {}
     for line in lines[1:]:
         if ":" not in line or line.split()[0] == "/profile":
@@ -112,7 +105,7 @@ def parse_body(body: str) -> ParseResult:
         pr_link=pr_link,
         check_name=check_name,
         tidy_config=tidy_config,
-        # A Clang PR changes warnings that already fire, so show what changed.
+        # Clang warnings may already fire without the PR.
         compare_baseline=bool(pr_link)
         and ("/baseline" in lines[1:] or names_compiler_warnings(check_name)),
         profile=_parse_profile(lines[1:]),

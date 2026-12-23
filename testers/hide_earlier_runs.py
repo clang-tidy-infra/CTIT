@@ -8,7 +8,7 @@ from typing import Any
 
 from pr_watcher.github_api import GitHubClient
 
-# The trigger rule of check-tester.yaml: a line that starts with /redo.
+# Same rule as in check-tester.yaml.
 REDO = re.compile(r"^\s*/redo(\s|$)", re.MULTILINE)
 
 _COMMENTS = """
@@ -56,11 +56,7 @@ def _author(comment: dict[str, Any]) -> str | None:
 def earlier_runs(
     comments: list[dict[str, Any]], run_comment: int, trigger: int | None
 ) -> list[str]:
-    """Return the IDs of the comments that earlier runs left on the issue.
-
-    Those are what CTIT posted before this run's comment, including failures
-    and access notices, and the /redo commands that requested earlier runs.
-    """
+    """Return the IDs of older CTIT comments and /redo commands."""
     bots = {_author(c) for c in comments if c["databaseId"] == run_comment}
     return [
         comment["id"]

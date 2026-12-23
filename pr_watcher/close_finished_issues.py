@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Close CTIT integration-test issues whose llvm-project pull request is closed.
-
-An issue tracks the pull request linked on the first line of its body. Once
-that pull request is merged or closed there is nothing left to test, so the
-issue is closed as completed (merged) or not planned (closed without merging),
-with a comment saying why.
-"""
+"""Close CTIT integration-test issues whose llvm-project pull request is closed."""
 
 from __future__ import annotations
 
@@ -24,8 +18,7 @@ from pr_watcher.sync_issues import TRIGGER_LABELS
 
 LLVM_REPO = "llvm/llvm-project"
 SUMMARY_FILE = "close-summary.md"
-# Only llvm-project links count: a link to a pull request of another
-# repository must not close the issue because of llvm-project's PR #N.
+# Other repositories have a PR with the same number.
 _LLVM_PR_URL_RE: re.Pattern[str] = re.compile(
     r"^https://(?:www\.)?github\.com/llvm/llvm-project/pull/(\d+)/?$"
 )
@@ -38,25 +31,20 @@ FAILED = "failed"
 
 @dataclass(frozen=True)
 class TrackedIssue:
-    """An open CTIT issue and the llvm-project pull request it tracks."""
-
     number: int
     pr_number: int
 
 
 @dataclass(frozen=True)
 class Outcome:
-    """What happened to one issue."""
-
     issue: TrackedIssue
     kind: str  # MERGED, CLOSED, OPEN or FAILED
     detail: str = ""
 
 
 def llvm_pr_number(body: str) -> int | None:
-    """The llvm-project pull request linked on the first line of an issue."""
     try:
-        # Unrelated issues parse as nonsense; their option warnings are noise.
+        # Silence option warnings for unrelated issues.
         with contextlib.redirect_stderr(io.StringIO()):
             pr_link: str = parse_body(body).pr_link
     except ValueError:
@@ -66,7 +54,6 @@ def llvm_pr_number(body: str) -> int | None:
 
 
 def fetch_tracked_issues(client: GitHubClient, repo: str) -> list[TrackedIssue]:
-    """Open issues with a test label that link an llvm-project pull request."""
     payloads: list[dict[str, Any]] = client.paginate(
         f"repos/{repo}/issues", {"state": "open"}
     )
@@ -84,7 +71,6 @@ def fetch_tracked_issues(client: GitHubClient, repo: str) -> list[TrackedIssue]:
 
 
 def pr_state(client: GitHubClient, pr_number: int) -> str:
-    """MERGED, CLOSED or OPEN."""
     pull: dict[str, Any] = client.get(f"repos/{LLVM_REPO}/pulls/{pr_number}")
     if pull.get("state") != "closed":
         return OPEN
@@ -115,11 +101,6 @@ def close_issue(
 def close_finished_issues(
     client: GitHubClient, repo: str, issues: list[TrackedIssue], dry_run: bool
 ) -> list[Outcome]:
-    """Close every issue whose pull request is closed.
-
-    A failure is recorded and the rest still run, as in sync_issues. Pull
-    requests are looked up once even when several issues test them.
-    """
     states: dict[int, str] = {}
     outcomes: list[Outcome] = []
     for issue in issues:
@@ -137,7 +118,6 @@ def close_finished_issues(
 
 
 def format_summary(outcomes: list[Outcome], dry_run: bool) -> str:
-    """Render the job summary: the closed issues and the failures."""
     lines: list[str] = ["## Close finished issues", ""]
     done: list[Outcome] = [o for o in outcomes if o.kind != OPEN]
     if not done:
@@ -151,7 +131,6 @@ def format_summary(outcomes: list[Outcome], dry_run: bool) -> str:
     lines.append("|-------|--------------|--------|")
     for outcome in done:
         if outcome.kind == FAILED:
-            # A failure reason is a server message and may contain a pipe.
             result: str = "failed: " + outcome.detail.replace("|", "\\|").replace(
                 "\n", " "
             )

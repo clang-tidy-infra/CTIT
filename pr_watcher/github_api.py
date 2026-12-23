@@ -24,8 +24,6 @@ class GitHubError(RuntimeError):
 
 
 class GitHubClient:
-    """JSON-over-HTTPS client with retries and offset pagination."""
-
     def __init__(self, token: str, api_root: str = API_ROOT) -> None:
         self._token = token
         self._api_root = api_root.rstrip("/")
@@ -40,7 +38,6 @@ class GitHubClient:
         return self._request("PATCH", path, payload=payload)
 
     def graphql(self, query: str, variables: dict[str, Any]) -> Any:
-        """Run a GraphQL query or mutation and return its data."""
         response: Any = self.post("graphql", {"query": query, "variables": variables})
         # GraphQL reports most failures with status 200.
         if response.get("errors"):
@@ -53,7 +50,7 @@ class GitHubClient:
         params: dict[str, Any] | None = None,
         items_key: str | None = None,
     ) -> list[Any]:
-        """Walk pages until a short page arrives or ``MAX_PAGES`` is reached."""
+        """Reads at most ``MAX_PAGES`` pages."""
         results: list[Any] = []
         for page in range(1, MAX_PAGES + 1):
             page_params: dict[str, Any] = dict(

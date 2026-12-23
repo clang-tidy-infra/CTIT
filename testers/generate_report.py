@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 import contextlib
 import glob
 import html
@@ -22,7 +21,7 @@ DEFAULT_LOG_DIR = "logs"
 DEFAULT_OUTPUT_FILE = "issue.md"
 MAX_CRASH_EXAMPLES = 3
 RESULTS_MARKER = "<!-- ctit-results -->"
-# Marks where the diagnostics start, so slim_comment.py can drop them.
+# slim_comment.py cuts the report here.
 DIAGNOSTICS_MARKER = "<!-- ctit-diagnostics -->"
 MAX_DIFF_LIST_CHARS = 25_000
 MAX_ANALYZER_NOTES = 5
@@ -39,8 +38,6 @@ class Note:
 
 @dataclass
 class Issue:
-    """One clang-tidy diagnostic."""
-
     file_path: str
     line: int
     col: int
@@ -53,8 +50,6 @@ class Issue:
 
 @dataclass
 class ProjectResult:
-    """Aggregated analysis results for a single project."""
-
     name: str
     warnings_count: int = 0
     errors_count: int = 0
@@ -90,7 +85,6 @@ def get_relative_path(full_path: str, project_name: str) -> str:
 
 
 def _project_path(full_path: str, project_name: str) -> str | None:
-    """Returns the path relative to the project, or None outside of it."""
     markers = [
         f"test_projects/{project_name}/",
         f"test-projects/{project_name}/",
@@ -103,7 +97,6 @@ def _project_path(full_path: str, project_name: str) -> str | None:
 
 
 def parse_log_file(log_path: str) -> ProjectResult:
-    """Parses one project's clang-tidy log."""
     project_name = os.path.basename(log_path).replace(".log", "")
     result = ProjectResult(name=project_name)
 
@@ -111,9 +104,9 @@ def parse_log_file(log_path: str) -> ProjectResult:
     issue_pattern = re.compile(r"^(.+):(\d+):(\d+): (warning|error): (.+) \[(.+)\]$")
     note_pattern = re.compile(r"^(.+):(\d+):\d+: note: (.+)$")
 
-    # Deduplicate by (file_path, line, col, check_name)
+    # A warning in a header is logged once per file that includes it.
     seen: set[tuple[str, int, int, str]] = set()
-    # The diagnostic whose notes are being collected, if any.
+    # The diagnostic that owns the next notes.
     noted: Issue | None = None
 
     try:
@@ -135,7 +128,7 @@ def parse_log_file(log_path: str) -> ProjectResult:
                 result.has_crash = True
                 continue
 
-            # An unlocated diagnostic starts a new note group, even if not saved.
+            # Its notes must not go to the previous issue.
             if re.match(r"^(?:warning|error|fatal error):", line):
                 noted = None
                 continue
@@ -178,7 +171,6 @@ def parse_log_file(log_path: str) -> ProjectResult:
                 context_code = None
                 if i + 1 < len(lines):
                     next_line = lines[i + 1].strip()
-                    # A rough filter for paths and other noise.
                     if next_line and not next_line.startswith("/"):
                         context_code = next_line
 
@@ -201,7 +193,6 @@ def parse_log_file(log_path: str) -> ProjectResult:
 
 
 def write_summary_table(f: TextIO, results: list[ProjectResult]) -> None:
-    """Writes the per-project summary table."""
     f.write("| Project | Status | Warnings | Errors | Crash | Full tidy time (s) |\n")
     f.write("| :--- | :--- | :--- | :--- | :--- | ---: |\n")
 
@@ -220,8 +211,6 @@ def write_summary_table(f: TextIO, results: list[ProjectResult]) -> None:
 
 @dataclass
 class ProjectDiff:
-    """Diagnostics one project gained or lost against the baseline."""
-
     name: str
     baseline_count: int
     pr_count: int
@@ -232,11 +221,7 @@ class ProjectDiff:
 def diff_against_baseline(
     results: list[ProjectResult], baseline_results: list[ProjectResult]
 ) -> list[ProjectDiff]:
-    """Compares the PR run with the baseline run, project by project.
-
-    Diagnostics match on location and check, like the deduplication in
-    parse_log_file, so a reworded message is not counted as a difference.
-    """
+    """Matches on location and check, so a reworded message is not a change."""
 
     def by_key(result: ProjectResult | None) -> dict[tuple[str, int, int, str], Issue]:
         if result is None:
@@ -264,12 +249,7 @@ def diff_against_baseline(
 def analyzed_diagnostics(
     results: list[ProjectResult], baseline_results: list[ProjectResult] | None
 ) -> list[tuple[str, list[tuple[str, Issue]]]]:
-    """Returns the (project, diagnostic) pairs the AI judges, in titled groups.
-
-    Without a baseline, that is every diagnostic of the run, in one untitled
-    group. With a baseline, it is only what the PR added or removed; a removed
-    diagnostic comes from the baseline run.
-    """
+    """Returns the (project, diagnostic) pairs the AI judges, in titled groups."""
     if baseline_results is None:
         return [("", [(res.name, issue) for res in results for issue in res.issues])]
     diffs = diff_against_baseline(results, baseline_results)
@@ -287,7 +267,6 @@ def _count(number: int, noun: str) -> str:
 
 
 def format_issue(issue: Issue, base_url: str | None, project: str | None = None) -> str:
-    """Returns the markdown entry for one diagnostic."""
     if base_url:
         link = f"{base_url}/{issue.file_path}#L{issue.line}"
         loc_text = f"[{issue.file_path}:{issue.line}]({link})"
@@ -315,7 +294,6 @@ def write_diff_list(
     entries: list[tuple[str, Issue]],
     project_urls: dict[str, str],
 ) -> None:
-    """Writes a collapsed list of (project, diagnostic) entries."""
     if not entries:
         return
     f.write(
@@ -338,7 +316,6 @@ def write_diff_list(
 def write_crash_changes(
     f: TextIO, results: list[ProjectResult], baseline_results: list[ProjectResult]
 ) -> None:
-    """Writes the projects that crash in only one of the two runs."""
     crashed = {res.name for res in results if res.has_crash}
     crashed_before = {res.name for res in baseline_results if res.has_crash}
     for label, names in (
@@ -355,7 +332,6 @@ def write_baseline_comparison(
     baseline_results: list[ProjectResult],
     project_urls: dict[str, str],
 ) -> None:
-    """Writes the changes against the baseline: crashes, counts, then the lists."""
     diffs = diff_against_baseline(results, baseline_results)
     changed = [diff for diff in diffs if diff.new or diff.removed]
     unchanged = [
@@ -408,7 +384,6 @@ def write_baseline_comparison(
 def write_project_details(
     f: TextIO, result: ProjectResult, project_urls: dict[str, str]
 ) -> None:
-    """Writes the detailed breakdown of issues for a single project."""
     if not result.issues and not result.has_crash:
         return
 
@@ -433,10 +408,7 @@ def write_project_details(
 
 
 def format_notes(notes: list[Note], base_url: str | None, omitted: int = 0) -> str:
-    """Returns the notes of a diagnostic as a numbered list.
-
-    omitted earlier notes are left out; the list keeps their numbering.
-    """
+    """The numbering counts the omitted earlier notes."""
     if not notes:
         return ""
     lines = ["Notes:\n"]
@@ -454,7 +426,6 @@ def format_notes(notes: list[Note], base_url: str | None, omitted: int = 0) -> s
 
 
 def write_crash_details(f: TextIO, result: ProjectResult) -> None:
-    """Writes a stack dump excerpt per crashing check."""
     if not result.crashes:
         f.write("_Crashed, but the log has no stack dump._\n\n")
         return
@@ -480,7 +451,6 @@ def write_crash_details(f: TextIO, result: ProjectResult) -> None:
 def write_diagnostics(
     f: TextIO, results: list[ProjectResult], project_urls: dict[str, str]
 ) -> None:
-    """Writes the collapsed diagnostics of every project that has any."""
     for res in results:
         write_project_details(f, res, project_urls)
 
@@ -491,7 +461,6 @@ def has_diagnostics(results: list[ProjectResult]) -> bool:
 
 @contextlib.contextmanager
 def collapsed(f: TextIO, title: str) -> Iterator[None]:
-    """Puts everything written in the ``with`` block into a closed <details>."""
     f.write(f"<details>\n<summary><strong>{title}</strong></summary>\n\n")
     yield
     f.write("\n</details>\n\n")
@@ -503,14 +472,7 @@ def write_ai_report_template(
     project_urls: dict[str, str],
     baseline_results: list[ProjectResult] | None = None,
 ) -> None:
-    """Writes a pre-filled FP-analysis table for the AI to complete in place.
-
-    One row per warning; the AI replaces the TBD cells in Verdict and Rationale
-    and the TBD counts in the Summary line under each table. Other columns must
-    stay untouched.
-    With a baseline, only the new and the removed warnings get rows, in a table
-    each, numbered on from one table to the next.
-    """
+    """The AI fills in the TBD cells, see AGENTS.md."""
     f.write("### AI FP Analysis\n\n")
     if baseline_results is not None:
         f.write(
@@ -555,7 +517,6 @@ def generate_markdown(
     baseline_revision: str | None = None,
     toolchain: dict[str, str] | None = None,
 ) -> None:
-    """Writes the human-facing warnings report (issue.md)."""
     if project_urls is None:
         project_urls = {}
 
@@ -578,7 +539,6 @@ def generate_markdown(
                 f.write(f"\n---\n{DIAGNOSTICS_MARKER}\n")
                 write_diagnostics(f, results, project_urls)
             else:
-                # Only the changes are shown open, everything else is collapsed.
                 write_baseline_comparison(f, results, baseline_results, project_urls)
                 f.write(f"{RESULTS_MARKER}\n\n")
                 with collapsed(f, "PR results"):
@@ -645,7 +605,6 @@ def generate_report(
 def generate_template(
     log_dir: str, output: str, baseline_log_dir: str | None = None
 ) -> None:
-    """Writes the pre-filled FP-analysis template for the AI to complete."""
     results, project_urls = _load_results(log_dir)
     baseline_results = None
     if baseline_log_dir is not None:

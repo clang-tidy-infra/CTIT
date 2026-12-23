@@ -2,7 +2,7 @@ name: Nightly New Checks Analysis
 
 on:
   schedule:
-    - cron: '0 1,7,13,19 * * *' # Every six hours, starting at 01:00 UTC
+    - cron: '0 1,7,13,19 * * *'
   workflow_dispatch:
     inputs:
       since_hours:
@@ -35,7 +35,6 @@ jobs:
 
     env:
       SINCE_HOURS: ${{ inputs.since_hours }}
-      # Scheduled runs have no inputs and always include bugfixes.
       INCLUDE_BUGFIXES: ${{ github.event_name == 'schedule' || inputs.include_bugfixes }}
 
     steps:
@@ -45,7 +44,6 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # Resolve existing warning groups even when bugfix discovery is off.
       - name: Fetch LLVM
         run: git submodule update --init --depth 1 llvm-project
 

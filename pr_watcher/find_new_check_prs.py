@@ -29,14 +29,13 @@ LLVM_DIR = "llvm-project"
 DEFAULT_SINCE_HOURS = 24
 OUTPUT_FILE = "new-check-prs.json"
 
-# llvm-project labels PRs by touched path, and check PRs carry a [clang-tidy] or
-# [analyzer] title tag by convention; the union of both keeps recall high.
+# Not every check PR has both the label and the title tag.
 SEARCH_FILTERS: tuple[str, ...] = (
     "label:clang-tidy",
     '"clang-tidy" in:title',
     'label:"clang:static analyzer"',
     '"analyzer" in:title',
-    # LLVM's path label covers clang/include/clang/Basic/Diagnostic*.td.
+    # Covers clang/include/clang/Basic/Diagnostic*.td.
     'label:"clang:frontend"',
 )
 
@@ -44,47 +43,37 @@ _TIDY_ROOT = "clang-tools-extra/clang-tidy/"
 _DOCS_ROOT = "clang-tools-extra/docs/clang-tidy/checks/"
 _TESTS_ROOT = "clang-tools-extra/test/clang-tidy/checkers/"
 
-# Matches a new clang-tools-extra/clang-tidy/<module>/<Name>Check.{h,cpp}.
 _CHECK_FILE_RE: re.Pattern[str] = re.compile(
     rf"^{re.escape(_TIDY_ROOT)}([^/]+)/([^/]+Check)\.(?:h|cpp)$"
 )
-# Matches docs/clang-tidy/checks/<module>/<stem>.{rst,md}, excluding list.*.
 _DOC_RE: re.Pattern[str] = re.compile(
     rf"^{re.escape(_DOCS_ROOT)}([^/]+)/([^/]+)\.(?:rst|md)$"
 )
-# Matches test/clang-tidy/checkers/<module>/<stem>.<suffix>.
 _TEST_RE: re.Pattern[str] = re.compile(
     rf"^{re.escape(_TESTS_ROOT)}([^/]+)/([^/]+)\.(c|cc|cpp|cxx|h|hpp)$"
 )
 
-ModuleName: TypeAlias = str  # e.g. "bugprone"
-ClassName: TypeAlias = str  # e.g. "SmartPtrInitializationCheck"
-CheckName: TypeAlias = str  # e.g. "bugprone-smart-ptr-initialization"
+ModuleName: TypeAlias = str
+ClassName: TypeAlias = str
+CheckName: TypeAlias = str
 PullFile: TypeAlias = dict[str, Any]  # one entry of GET /pulls/{n}/files
 
 
 @dataclass(frozen=True)
 class CheckTarget:
-    """One analysis to trigger: a pull request paired with one check."""
-
     pr_number: int
     pr_url: str
     pr_title: str
     updated_at: str
     head_sha: str
     check_name: CheckName
-    language: str  # "cpp" or "c", mapped to the CTIT trigger label
-    bugfix: bool = False  # the PR fixes an existing check
+    language: str  # "cpp" or "c"
+    bugfix: bool = False
     has_conflicts: bool = False
 
 
 def added_patch_blocks(patch: str) -> list[str]:
-    """Return runs of consecutive added lines with the leading ``+`` removed.
-
-    Splitting on runs keeps unrelated hunks from being glued together, so a
-    ``registerCheck<T>(`` opener can only pair with the string that follows it.
-    Outside a hunk, a leading ``+`` is the ``+++ b/path`` file header.
-    """
+    """Return runs of consecutive added lines, so unrelated hunks are not joined."""
     blocks: list[str] = []
     current: list[str] = []
     in_hunk: bool = False
@@ -109,7 +98,6 @@ def added_patch_blocks(patch: str) -> list[str]:
 
 
 def added_check_classes(files: list[PullFile]) -> set[tuple[ModuleName, ClassName]]:
-    """Return check classes whose implementation file is new in this PR."""
     classes: set[tuple[ModuleName, ClassName]] = set()
     for entry in files:
         if entry.get("status") != "added":
@@ -121,7 +109,6 @@ def added_check_classes(files: list[PullFile]) -> set[tuple[ModuleName, ClassNam
 
 
 def added_registrations(files: list[PullFile]) -> set[Registration]:
-    """Parse ``registerCheck<T>("name")`` calls added by this PR."""
     registrations: set[Registration] = set()
     for entry in files:
         filename: str = entry.get("filename", "")
@@ -135,7 +122,6 @@ def added_registrations(files: list[PullFile]) -> set[Registration]:
 
 
 def added_doc_checks(files: list[PullFile]) -> set[tuple[ModuleName, CheckName]]:
-    """Return checks implied by newly added check documentation pages."""
     checks: set[tuple[ModuleName, CheckName]] = set()
     for entry in files:
         if entry.get("status") != "added":
@@ -153,7 +139,6 @@ def added_doc_checks(files: list[PullFile]) -> set[tuple[ModuleName, CheckName]]
 
 
 def check_language(files: list[PullFile], check_name: CheckName) -> str:
-    """Pick the CTIT trigger label from the suffixes of the check's new tests."""
     module: ModuleName
     stem: str
     module, _, stem = check_name.partition("-")
@@ -176,19 +161,12 @@ def check_language(files: list[PullFile], check_name: CheckName) -> str:
 
 
 def new_check_names(files: list[PullFile]) -> set[CheckName]:
-    """Return checks this PR introduces, ignoring aliases of existing checks.
-
-    A check is new when the class it registers is defined by a file this PR
-    adds. An alias such as ``cert-mem56-cpp`` registers an existing class from
-    another module, so its ``(module, class)`` pair does not match and it is
-    dropped.
-    """
+    """Aliases are ignored: they register a class that the PR does not add."""
     classes: set[tuple[ModuleName, ClassName]] = added_check_classes(files)
     if not classes:
         return set()
 
-    # clang-format reflows neighbouring registrations when a new one is
-    # inserted, so the diff alone over-reports; the class must be new too.
+    # clang-format may reflow existing registrations, so the class must be new.
     names: set[CheckName] = {
         registration.check_name
         for registration in added_registrations(files)
@@ -197,15 +175,12 @@ def new_check_names(files: list[PullFile]) -> set[CheckName]:
     if names:
         return names
 
-    # GitHub omits `patch` for files it considers too large, and a check class
-    # need not match its file name. Newly documented checks in the same modules
-    # stand in for the registrations that could not be read.
+    # GitHub omits large patches, so fall back to the added docs.
     modules: set[ModuleName] = {module for module, _ in classes}
     return {name for module, name in added_doc_checks(files) if module in modules}
 
 
 def since_timestamp(hours: int, now: datetime | None = None) -> str:
-    """Return the ISO 8601 lower bound of the activity window."""
     moment: datetime = now or datetime.now(timezone.utc)
     return (moment - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -213,7 +188,6 @@ def since_timestamp(hours: int, now: datetime | None = None) -> str:
 def search_recent_prs(
     client: GitHubClient, repo: str, since: str, include_drafts: bool
 ) -> list[dict[str, Any]]:
-    """Return open candidate PRs that saw activity since ``since``."""
     seen: set[int] = set()
     prs: list[dict[str, Any]] = []
     for search_filter in SEARCH_FILTERS:
@@ -243,10 +217,7 @@ def collect_targets(
     resolve: Resolver | None = None,
     diagnostic_groups: dict[str, str] | None = None,
 ) -> list[CheckTarget]:
-    """Turn recently active PRs into one target per new check, checker or flag.
-
-    If *resolve* is given, also add targets for PRs that fix existing checks.
-    """
+    """Bugfix PRs are included only if *resolve* is given."""
     targets: list[CheckTarget] = []
     for pull in search_recent_prs(client, repo, since, include_drafts):
         number: int = pull["number"]
@@ -273,10 +244,9 @@ def collect_targets(
         if not languages:
             continue
 
-        # Only PRs that survived the filter cost this extra request; the search
-        # result carries no head revision.
+        # Search results have no head revision.
         details: dict[str, Any] = client.get(f"repos/{repo}/pulls/{number}")
-        # Keep conflicted targets for the nightly summary even without a CI run.
+        # The summary lists PRs with conflicts.
         has_conflicts = details.get("mergeable_state") == "dirty"
         if bugfix and not has_conflicts:
             reason = bugfix_skip_reason(client, repo, details)
@@ -297,7 +267,7 @@ def collect_targets(
                     has_conflicts=has_conflicts,
                 )
             )
-    # New checks go first so that bugfixes don't use up the nightly limit.
+    # New checks get the run limit first.
     targets.sort(key=lambda target: target.bugfix)
     return targets
 

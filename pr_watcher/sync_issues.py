@@ -28,10 +28,8 @@ SUMMARY_FILE = "nightly-summary.md"
 _MARKER_RE: re.Pattern[str] = re.compile(
     r"<!-- ctit-(?:nightly|run)(?:\s+sha=([0-9a-fA-F]{7,40}))?\s*-->"
 )
-# Label check-tester.yaml listens on, per check language; adding one starts an
-# analysis run.
+# Adding a label starts check-tester.yaml.
 TRIGGER_LABELS: dict[str, str] = {"cpp": "test-cpp", "c": "test-c"}
-# Matches the PR link on the first line of an integration-test issue.
 _PR_URL_RE: re.Pattern[str] = re.compile(r"^https?://\S*/pull/(\d+)/?$")
 
 CREATE = "create"
@@ -44,8 +42,6 @@ IssuePayload: TypeAlias = dict[str, Any]  # one entry of GET /issues
 
 @dataclass(frozen=True)
 class IssueRef:
-    """An existing CTIT issue, keyed by the PR and check it tracks."""
-
     number: int
     pr_number: int | None
     check_name: str | None
@@ -57,16 +53,12 @@ class IssueRef:
 
 @dataclass(frozen=True)
 class IssueState:
-    """What earlier nightly runs left behind on an issue."""
-
     recently_triggered: bool
     tested_sha: str | None
 
 
 @dataclass(frozen=True)
 class Action:
-    """What the watcher decided to do about one target."""
-
     kind: str
     target: CheckTarget
     reason: str
@@ -79,18 +71,17 @@ def _pr_number(pr_link: str) -> int | None:
 
 
 def parse_issue_ref(payload: IssuePayload) -> IssueRef:
-    """Read the PR and check an issue tracks from its first body line."""
     body: str = payload.get("body") or ""
     pr_number: int | None = None
     check_name: str | None = None
     try:
-        # Unrelated issues parse as nonsense; their option warnings are noise.
+        # Silence option warnings for unrelated issues.
         with contextlib.redirect_stderr(io.StringIO()):
             parsed = parse_body(body)
     except ValueError:
         pass
     else:
-        # Issues unrelated to CTIT still parse; only a real PR link counts.
+        # Unrelated issues can parse too.
         pr_number = _pr_number(parsed.pr_link)
         check_name = parsed.check_name if pr_number is not None else None
 
@@ -106,11 +97,7 @@ def parse_issue_ref(payload: IssuePayload) -> IssueRef:
 
 
 def index_issues(issues: list[IssueRef]) -> dict[tuple[int, str], IssueRef]:
-    """Map (PR number, check) to the issue that should receive a re-run.
-
-    Open issues win over closed ones; among equals the newest issue wins, so a
-    re-opened discussion is preferred over a stale duplicate.
-    """
+    """Open issues win over closed ones, then the newest wins."""
     index: dict[tuple[int, str], IssueRef] = {}
     for issue in issues:
         if issue.pr_number is None or issue.check_name is None:
@@ -133,7 +120,6 @@ def format_marker(head_sha: str) -> str:
 def read_issue_state(
     issue: IssueRef, comments: list[dict[str, Any]], since: str
 ) -> IssueState:
-    """Fold the issue body and its comments into what nightly runs recorded."""
     entries: list[tuple[str, str]] = [(issue.created_at, issue.body)]
     entries.extend(
         (comment.get("created_at", ""), comment.get("body") or "")
@@ -149,7 +135,7 @@ def read_issue_state(
             continue
         if created_at >= since:
             recently_triggered = True
-        # Markers without a sha predate revision tracking; keep the last known.
+        # "Run started" markers have no sha.
         if match.group(1):
             tested_sha = match.group(1).lower()
     return IssueState(recently_triggered, tested_sha)
@@ -161,7 +147,6 @@ def plan_actions(
     probe: Callable[[IssueRef], IssueState],
     limit: int,
 ) -> list[Action]:
-    """Decide, for each target, whether to open an issue, re-run one, or skip."""
     index: dict[tuple[int, str], IssueRef] = index_issues(issues)
     actions: list[Action] = []
     triggered: int = 0
@@ -181,10 +166,7 @@ def plan_actions(
         if issue is None:
             kind, reason = CREATE, "no issue tracks this PR and check yet"
         elif issue.labels.isdisjoint(TRIGGER_LABELS.values()):
-            # Dropping the trigger label is how a maintainer mutes an issue, and
-            # re-adding it would authorize check-tester against the issue
-            # author rather than against this watcher. Checked before the probe
-            # so a muted issue costs no request.
+            # Maintainers mute an issue by removing its label.
             actions.append(
                 Action(SKIP, target, "issue has no test-cpp/test-c label", issue.number)
             )
@@ -229,7 +211,6 @@ def plan_actions(
 
 
 def format_summary(actions: list[Action], since: str) -> str:
-    """Render the job summary table for the GitHub Actions run."""
     lines: list[str] = [
         "## Nightly new-check watcher",
         "",
@@ -244,7 +225,6 @@ def format_summary(actions: list[Action], since: str) -> str:
     lines.append("|----|-------|--------|-------|--------|")
     for action in actions:
         issue: str = f"#{action.issue_number}" if action.issue_number else "-"
-        # A failure reason is a server message and may contain a pipe.
         reason: str = action.reason.replace("|", "\\|").replace("\n", " ")
         bugfix: str = " (bugfix)" if action.target.bugfix else ""
         lines.append(
@@ -267,12 +247,10 @@ def load_targets(path: str) -> list[CheckTarget]:
 
 
 def fetch_issues(client: GitHubClient, repo: str) -> list[IssueRef]:
-    """Fetch every CTIT issue, dropping pull requests from the same endpoint."""
     payloads: list[IssuePayload] = client.paginate(
         f"repos/{repo}/issues", {"state": "all", "sort": "created", "direction": "desc"}
     )
     if len(payloads) >= MAX_PAGES * PAGE_SIZE:
-        # Older issues fell off the listing, so a duplicate could be opened.
         print(
             f"Warning: only the newest {len(payloads)} issues were read; "
             "matches against older issues may be missed",
@@ -284,11 +262,7 @@ def fetch_issues(client: GitHubClient, repo: str) -> list[IssueRef]:
 def make_issue_probe(
     client: GitHubClient, repo: str, since: str
 ) -> Callable[[IssueRef], IssueState]:
-    """Build the lookup that reads what earlier nightly runs left on an issue."""
-
     def probe(issue: IssueRef) -> IssueState:
-        # Every comment, not just recent ones: the revision we last analysed may
-        # have been recorded months ago.
         comments: list[dict[str, Any]] = client.paginate(
             f"repos/{repo}/issues/{issue.number}/comments"
         )
@@ -298,11 +272,9 @@ def make_issue_probe(
 
 
 def create_issue(client: GitHubClient, repo: str, target: CheckTarget) -> int:
-    """Open and label the issue so check-tester.yaml picks it up."""
     kind: str = "Bugfix" if target.bugfix else "Test"
-    # A bugfix is compared with the check before the fix.
     baseline: str = "/baseline\n" if target.bugfix else ""
-    # parse_issue.py reads any later line with a colon as a check option.
+    # parse_issue.py reads later lines with a colon as options.
     body: str = (
         f"{target.pr_url} {target.check_name}\n{baseline}\n"
         f"{format_marker(target.head_sha)}\n"
@@ -335,7 +307,6 @@ def post_redo(
 
 
 def apply_action(client: GitHubClient, repo: str, action: Action) -> Action:
-    """Perform one planned action and return it with the issue number filled in."""
     if action.kind == CREATE:
         number: int = create_issue(client, repo, action.target)
         return Action(action.kind, action.target, action.reason, number)
@@ -348,11 +319,7 @@ def apply_action(client: GitHubClient, repo: str, action: Action) -> Action:
 def apply_actions(
     client: GitHubClient, repo: str, actions: list[Action]
 ) -> list[Action]:
-    """Run every planned action, recording failures instead of aborting.
-
-    The summary is the only record of the night's work, so one failure must not
-    hide the other actions.
-    """
+    """Record failures instead of aborting, so the summary stays complete."""
     applied: list[Action] = []
     for action in actions:
         try:

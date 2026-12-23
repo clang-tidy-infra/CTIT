@@ -7,7 +7,7 @@ patch_failed() {
 }
 
 apply_patch() {
-    # Keep Git's diagnostics out of logs/*.log, which are parsed as project runs.
+    # Not in logs/, where every *.log is parsed as a project run.
     LC_ALL=C git -C llvm-project apply "$@" \
         --exclude='*/test/*' --exclude='*.rst' --exclude='*.md' ../patch.diff \
         2>&1 | tee patch-apply.log >&2 || patch_failed "$mode"

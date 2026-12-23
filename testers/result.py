@@ -35,8 +35,7 @@ class ProjectRun:
     project: str
     status: str
     duration_seconds: float | None
-    # Wall time of each check from clang-tidy's check profile; None if the log
-    # has no profile.
+    # None if the log has no profile.
     check_profile: dict[str, float] | None
     diagnostics: list[Diagnostic]
 
@@ -97,7 +96,7 @@ def _read_verdicts(report_path: str | None) -> list[str | None]:
         return []
 
     verdicts: list[str | None] = []
-    # Match a report table row and capture its Verdict column.
+    # Captures the Verdict column.
     report_row = re.compile(r"^\|\s*\d+\s*\|[^|]*\|\s*([^|]+?)\s*\|")
     with open(report_path) as report:
         for line in report:
@@ -132,7 +131,7 @@ def _read_check_profile(log_path: Path) -> dict[str, float] | None:
     return checks or None
 
 
-# Verdicts by id() of the diagnostic they belong to.
+# Keyed by id() of the Issue.
 Verdicts = dict[int, str | None]
 
 
@@ -157,7 +156,7 @@ def _parse_logs(log_dir: str) -> list[tuple[Path, ProjectResult]]:
         path for path in Path(log_dir).glob("*.log") if path.name != "progress.log"
     ]
     logs = [(path, parse_log_file(str(path))) for path in log_files]
-    # In the order the report template lists the projects.
+    # Same order as in the report template.
     return sorted(logs, key=lambda log: log[1].name)
 
 
@@ -166,11 +165,7 @@ def _match_verdicts(
     baseline_logs: list[tuple[Path, ProjectResult]] | None,
     report_path: str | None,
 ) -> Verdicts:
-    """Pairs the report rows with the diagnostics they were written for.
-
-    The template lists the diagnostics in the order analyzed_diagnostics returns
-    them, so the Nth verdict belongs to the Nth diagnostic.
-    """
+    """The Nth report row belongs to the Nth analyzed diagnostic."""
     baseline = None if baseline_logs is None else [res for _, res in baseline_logs]
     groups = analyzed_diagnostics([res for _, res in logs], baseline)
     rows = [issue for _, entries in groups for _, issue in entries]
@@ -198,7 +193,6 @@ def create_result(
     baseline_revision: str | None = None,
     baseline_log_dir: str | None = None,
 ) -> Run:
-    """Collect the metadata, project results, warnings, and TP/FP verdicts."""
     if status not in {"COMPLETED", "FAILED", "CANCELLED"}:
         raise ValueError(f"invalid run status: {status}")
     if runner_arch not in {"ARM64", "X64"}:
@@ -272,7 +266,6 @@ def _run_status(job_status: str) -> str:
 
 
 def main() -> None:
-    """Generate the result for the current GitHub Actions job."""
     if not os.environ.get("LLVM_REVISION") or not os.environ.get("CHECK_NAME"):
         print("LLVM revision or check name unavailable; skipping result generation")
         return

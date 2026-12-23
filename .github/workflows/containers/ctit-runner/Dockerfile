@@ -1,7 +1,6 @@
+# Separate stage: libc++ 24 packages conflict with libc++ 21.
 FROM docker.io/library/ubuntu:26.04 AS libcxx24
 
-# libc++ development packages conflict across versions. Copy a self-contained
-# installation from this stage instead of replacing the runner's libc++ 21.
 RUN apt-get update && \
     apt-get install -y ca-certificates curl patchelf && \
     curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
@@ -83,8 +82,7 @@ COPY toolchains/ /opt/ctit/toolchains/
 RUN sed -i "s/@TRIPLE@/$(gcc -dumpmachine)/g" /opt/ctit/toolchains/*.json
 ENV CTIT_TOOLCHAIN_DIR=/opt/ctit/toolchains
 
-# Create a new user with id 1001 as that is the user id that
-# Github Actions uses to perform the checkout action.
+# GitHub Actions uses uid 1001 for the checkout action.
 RUN useradd gha -u 1001 -m -s /bin/bash
 RUN usermod -aG sudo gha
 RUN echo '%sudo ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers

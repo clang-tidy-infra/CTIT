@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Clone test projects defined in projects.json into a work directory."""
 
 import os
@@ -7,19 +6,16 @@ from concurrent.futures import ThreadPoolExecutor
 
 from testers.config import load_projects
 
-# Cloning mostly waits on the network, so several projects are cloned at once.
 CLONE_JOBS = 8
 
 
 def _run(cmd: list[str]) -> str:
-    """Run a command and return its output instead of printing it."""
     return subprocess.run(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True
     ).stdout
 
 
 def has_commit(dest_dir: str, commit: str) -> bool:
-    """Whether the clone already has the commit, e.g. restored from a cache."""
     result = subprocess.run(
         ["git", "-C", dest_dir, "cat-file", "-e", f"{commit}^{{commit}}"],
         capture_output=True,
@@ -35,7 +31,6 @@ def clone_project(
     dest_dir: str,
     sparse_checkout: list[str] | None = None,
 ) -> str:
-    """Shallow-clone a project, checkout a specific commit, and return git's output."""
     output = ""
     if not os.path.isdir(dest_dir):
         clone = ["git", "clone", "--depth", "1", "--no-checkout"]
@@ -75,7 +70,6 @@ def clone_projects(work_dir: str, config_path: str) -> None:
             )
             for project in projects
         ]
-        # Each project's output is printed in one block, in config order.
         for project, future in zip(projects, futures):
             try:
                 output = future.result()

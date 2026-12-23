@@ -17,7 +17,7 @@ def _comment(database_id, author, body, minimized=False):
     }
 
 
-# Modeled on issue #187: results, failures and /redo comments of earlier runs.
+# Modeled on issue #187.
 COMMENTS = [
     _comment(1, BOT, "### Clang-Tidy Integration Test Results"),
     _comment(2, "dev", "/redo"),

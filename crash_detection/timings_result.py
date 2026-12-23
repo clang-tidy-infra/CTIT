@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Build the public JSON record for one daily check timings run.
-
-The record has the wall time of each check per project and summed over all
-projects, as in the tracking issue comment, the number of warnings of each check
-per project, and the analysis time of each project. The results repository
-stores one record per run under ``timings/``.
-"""
+"""Build the public JSON record for one daily check timings run."""
 
 from __future__ import annotations
 
@@ -31,9 +25,9 @@ _DATE_RE: re.Pattern[str] = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 @dataclass
 class ProjectTimings:
-    # How long run-clang-tidy took on the project; None if it did not finish.
+    # None if run-clang-tidy did not finish.
     duration_seconds: float | None
-    # Wall time of all checks from the profile; None if the log has no profile.
+    # None if the log has no profile.
     check_seconds: float | None
 
 
@@ -47,27 +41,20 @@ class TimingsRun:
     runner_arch: str
     machine: str | None
     projects: dict[str, ProjectTimings]
-    # Wall time of each check summed over all projects.
     checks: dict[str, float]
-    # Wall time of each check in each project, stored by column to keep the
-    # record small: project_checks[project][i] is the time of check_names[i],
-    # or None if that check did not run on the project. Projects without a
-    # profile are left out.
+    # project_checks[project][i] is the time of check_names[i].
     check_names: list[str]
     project_checks: dict[str, list[float | None]]
-    # Number of warnings of each check in each project, stored by column like
-    # project_checks. Warnings of checks without a profile row, such as
-    # clang-diagnostic-*, are left out.
+    # Same layout; checks without a profile row are left out.
     project_warnings: dict[str, list[int | None]]
 
 
 def _read_log(path: Path) -> tuple[float | None, float, dict[str, float]]:
-    """Return (analysis duration, profile total wall, {check: wall}) of a log."""
+    """Return (analysis duration, profile total wall, {check: wall})."""
     with path.open() as f:
         lines = f.readlines()
     total_wall, checks = parse_profile(lines)
     duration: float | None = None
-    # analyze.py writes the elapsed time as the last line of the log.
     for line in reversed(lines):
         match = _ELAPSED_RE.fullmatch(line.strip())
         if match:
@@ -77,11 +64,7 @@ def _read_log(path: Path) -> tuple[float | None, float, dict[str, float]]:
 
 
 def _count_warnings(path: Path) -> Counter[str]:
-    """Return {check: number of warnings} of a log.
-
-    clang-tidy prints a warning of aliased checks once, as ``[check-a,check-b]``;
-    it counts for each of them.
-    """
+    """A warning of aliased checks, ``[check-a,check-b]``, counts for each."""
     counts: Counter[str] = Counter()
     for issue in parse_log_file(str(path)).issues:
         if issue.severity == "warning":
@@ -100,7 +83,6 @@ def create_timings(
     runner_arch: str,
     machine: str | None,
 ) -> TimingsRun:
-    """Collect the check timings and project durations from the logs."""
     if not _DATE_RE.match(date):
         raise ValueError(f"date must look like YYYY-MM-DD, got: {date}")
     if runner_arch not in {"ARM64", "X64"}:
@@ -135,7 +117,6 @@ def create_timings(
         runner_arch=runner_arch,
         machine=machine or None,
         projects=projects,
-        # Rounded like the tracking issue comment, so both show the same numbers.
         checks={
             check: round(wall, 2) for check, wall in combine_profiles(profiles).items()
         },
@@ -158,11 +139,9 @@ def create_timings(
 
 
 def format_timings(timings: TimingsRun) -> str:
-    """Return the record as indented JSON, with each project's column of check
-    times and warnings on one line instead of one line per number."""
+    """Return indented JSON with each project's column on one line."""
     data = asdict(timings)
-    # json.dumps cannot indent only some lists, so each column is swapped for a
-    # placeholder string that cannot occur in the record, then put back.
+    # json.dumps cannot indent only some lists, so swap in placeholders.
     columns: dict[str, list[float | int | None]] = {}
     for key in ("project_checks", "project_warnings"):
         for project, column in data[key].items():
