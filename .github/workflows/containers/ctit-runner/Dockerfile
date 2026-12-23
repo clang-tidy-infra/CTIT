@@ -83,8 +83,7 @@ COPY toolchains/ /opt/ctit/toolchains/
 RUN sed -i "s/@TRIPLE@/$(gcc -dumpmachine)/g" /opt/ctit/toolchains/*.json
 ENV CTIT_TOOLCHAIN_DIR=/opt/ctit/toolchains
 
-# Create a new user with id 1001 as that is the user id that
-# Github Actions uses to perform the checkout action.
+# GitHub Actions uses uid 1001 for the checkout action.
 RUN useradd gha -u 1001 -m -s /bin/bash
 RUN usermod -aG sudo gha
 RUN echo '%sudo ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
