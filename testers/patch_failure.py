@@ -1,4 +1,4 @@
-"""Explain a failed LLVM patch step in the existing CTIT issue comment."""
+"""Explain a failed LLVM patch or build step in the existing CTIT issue comment."""
 
 from collections.abc import Mapping
 import os
@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 
 MAX_FILES = 10
+MAX_ERRORS = 5
 
 
 def failed_files(errors: str) -> list[str]:
@@ -20,6 +21,15 @@ def failed_files(errors: str) -> list[str]:
         if match:
             paths[match[1]] = None
     return list(paths)
+
+
+def build_errors(log: str) -> list[str]:
+    """Return the compiler and linker errors, with paths relative to LLVM."""
+    errors: dict[str, None] = {}
+    for line in log.splitlines():
+        if ": error: " in line:
+            errors[re.sub(r"^\S*/llvm-project/", "", line.strip())] = None
+    return list(errors)
 
 
 def format_patch_failure(env: Mapping[str, str], errors: str) -> str:
@@ -38,6 +48,16 @@ def format_patch_failure(env: Mapping[str, str], errors: str) -> str:
     if stage == "download":
         reason = f"**Patch download failed** for {pr}."
         hint = "Check the PR URL and comment `/redo` to retry the download."
+    elif stage == "build":
+        reason = (
+            f"**clang-tidy did not build** with the patch for {pr} applied to "
+            "CTIT's pinned LLVM revision."
+        )
+        hint = (
+            "If the PR builds on its own base, LLVM `main` has changed since. "
+            "Please rebase the PR onto LLVM `main`, then comment `/redo` on this "
+            "issue."
+        )
     else:
         command = "git apply --check" if stage == "check" else "git apply"
         reason = (
@@ -55,7 +75,16 @@ def format_patch_failure(env: Mapping[str, str], errors: str) -> str:
         f"- PR head: `{env.get('PR_HEAD_SHA') or 'unknown'}`",
         f"- LLVM revision: `{env['LLVM_REVISION']}`",
     ]
-    if stage != "download" and (paths := failed_files(errors)):
+    if stage == "build" and (messages := build_errors(errors)):
+        lines.extend(["", "First errors:", "", "```text"])
+        for message in messages[:MAX_ERRORS]:
+            # Log text must not close the block or inject a CTIT marker.
+            safe = message[:500].replace("```", "'''").replace("<!--", "< !--")
+            lines.append(safe)
+        lines.append("```")
+        if len(messages) > MAX_ERRORS:
+            lines.append(f"See the run log for {len(messages) - MAX_ERRORS} more.")
+    elif stage != "download" and (paths := failed_files(errors)):
         lines.extend(["", "Files reported by Git:"])
         for path in paths[:MAX_FILES]:
             # A filename must not close the code span or inject a CTIT marker.
@@ -68,6 +97,7 @@ def format_patch_failure(env: Mapping[str, str], errors: str) -> str:
 
 
 if __name__ == "__main__":
-    log = Path("patch-apply.log")
+    build = os.environ["PATCH_FAILURE"] == "build"
+    log = Path("build.log" if build else "patch-apply.log")
     errors = log.read_text(errors="replace") if log.is_file() else ""
     print(format_patch_failure(os.environ, errors))
