@@ -8,6 +8,7 @@ import subprocess
 import time
 import sys
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 
 from testers.config import CONFIG_FILE, PROJECTS_DIR, Project, load_projects
 from testers.toolchain import Toolchain, is_clang, write_record
@@ -35,6 +36,7 @@ ANALYSIS_CONFIG_FIELDS = {
 ANALYZER_PREFIX = "clang-analyzer-"
 DIAGNOSTIC_PREFIX = "clang-diagnostic-"
 _LEVEL_DIAGNOSTICS = {"error", "warning", "remark", "unknown"}
+_LIFETIME_EXPERIMENTAL = "lifetime-safety-experimental"
 
 
 @dataclass
@@ -180,6 +182,28 @@ def build_project(build_dir: str, targets: list[str]) -> None:
     subprocess.run(["ninja", "-C", build_dir] + targets, check=True)
 
 
+def _warning_groups(name: str) -> list[str]:
+    if name in _LEVEL_DIAGNOSTICS:
+        # These have no warning option; -Werror would promote warnings.
+        return []
+    if name.startswith(_LIFETIME_EXPERIMENTAL):
+        return [_LIFETIME_EXPERIMENTAL]
+    if name.startswith("lifetime-safety"):
+        # Enable the known parent group; -checks retains the output filter.
+        # It leaves out the experimental warnings, which add facts to the same
+        # analysis, so enable those only if a prefix of the glob matches their
+        # group name, e.g. lifetime-safety-*-invalidation.
+        groups = ["lifetime-safety-all"]
+        if any(
+            fnmatchcase(_LIFETIME_EXPERIMENTAL, name[:end])
+            for end in range(len(name) + 1)
+        ):
+            groups.append(_LIFETIME_EXPERIMENTAL)
+        return groups
+    group = name.rstrip("*").rstrip("-")
+    return [group] if group and "*" not in group else []
+
+
 def check_flags(check_name: str) -> list[str]:
     """Return the run-clang-tidy flags the enabled checks need to report anything."""
     flags: list[str] = []
@@ -189,18 +213,8 @@ def check_flags(check_name: str) -> list[str]:
             continue
         # clang-tidy does not count compiler diagnostics as enabled checks.
         flags.append("-allow-no-checks")
-        name = check.removeprefix(DIAGNOSTIC_PREFIX)
-        if name in _LEVEL_DIAGNOSTICS:
-            # These have no warning option; -Werror would promote warnings.
-            continue
-        if name.startswith("lifetime-safety"):
-            # Enable the known parent group; -checks retains the output filter.
-            group = "lifetime-safety-all"
-        else:
-            group = name.rstrip("*").rstrip("-")
-            if not group or "*" in group:
-                continue
-        flags += [f"-extra-arg=-W{group}", f"-extra-arg=-Wno-error={group}"]
+        for group in _warning_groups(check.removeprefix(DIAGNOSTIC_PREFIX)):
+            flags += [f"-extra-arg=-W{group}", f"-extra-arg=-Wno-error={group}"]
     return list(dict.fromkeys(flags))
 
 

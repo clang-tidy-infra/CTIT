@@ -133,6 +133,12 @@ A glob such as `clang-diagnostic-unused-*` turns on only the group its prefix
 names, here `-Wunused`. Warnings outside that group, such as
 `-Wunused-parameter`, are reported only where the project enables them.
 
+A LifetimeSafety name turns on `-Wlifetime-safety-all`, plus
+`-Wlifetime-safety-experimental` if the name can match an experimental warning,
+which `-Wlifetime-safety-all` leaves out. So `clang-diagnostic-lifetime-safety-*`
+turns on both groups, and `clang-diagnostic-lifetime-safety-experimental-*`
+only the experimental one. `--check-name` still selects the reported warnings.
+
 ## Command reference
 
 Run `ctit <command> --help` for the full list of options.
