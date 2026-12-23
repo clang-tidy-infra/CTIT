@@ -70,3 +70,18 @@ class TestGitHubClientRetries(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGraphQL(unittest.TestCase):
+    def test_returns_data_and_raises_on_errors(self):
+        client = GitHubClient("token")
+        with patch.object(client, "post", return_value={"data": {"x": 1}}) as post:
+            self.assertEqual(client.graphql("query", {"a": 1}), {"x": 1})
+        post.assert_called_once_with(
+            "graphql", {"query": "query", "variables": {"a": 1}}
+        )
+        with (
+            patch.object(client, "post", return_value={"errors": [{"message": "no"}]}),
+            self.assertRaises(GitHubError),
+        ):
+            client.graphql("query", {})

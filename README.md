@@ -136,7 +136,8 @@ workflow from the Actions tab with `dry_run` checked.
 ### Rerun or stop a run
 
 - To run again, for example after pushing new commits to the pull request,
-  comment `/redo` on the issue.
+  comment `/redo` on the issue. The new run hides the comments of earlier runs
+  and the `/redo` comments that started them as outdated.
 - To stop [automatic runs](#automatic-runs) for a pull request, remove the
   `test-cpp` and `test-c` labels from its issue.
 
