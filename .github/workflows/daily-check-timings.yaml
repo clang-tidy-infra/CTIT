@@ -102,9 +102,7 @@ jobs:
           --run-url "$RUN_URL"
           --output check-timings-comment.md
 
-      # The nightly crash detection runs only the checks changed in the last
-      # LLVM update, so this is the only run of every check on every project.
-      # The timings and the crash report run even if the other one fails.
+      # Nightly crash detection covers only recently changed checks.
       - name: Detect crashes
         id: detect-crashes
         if: ${{ !cancelled() && steps.analyze.outcome == 'success' }}
@@ -125,8 +123,7 @@ jobs:
             --summary-file crash-summary.md \
             --run-name "daily all-checks" \
             --output-file crash-issue.md
-          # Comment on the open issue, if any, so a crash that is not fixed yet
-          # does not open a new issue every day.
+          # Don't open a new issue every day for the same crash.
           TITLE="Daily all-checks crashes"
           NUMBER=$(gh issue list --repo "$REPO" --state open --author app/github-actions \
             --search "\"$TITLE\" in:title" --json number,title \
