@@ -1,6 +1,12 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from pr_watcher.clang_diagnostics import GROUPS_TD, new_clang_diagnostics
+from pr_watcher.clang_diagnostics import (
+    GROUPS_TD,
+    load_diagnostic_groups,
+    new_clang_diagnostics,
+)
 
 SEMA = "clang/include/clang/Basic/DiagnosticSemaKinds.td"
 GROUP = '+def InvalidPureAttribute : DiagGroup<"invalid-pure-attribute">;'
@@ -174,6 +180,84 @@ class TestClangDiagnostics(unittest.TestCase):
                         diagnostic_files(FENV.replace("fenv-access", flag))
                     ),
                     {},
+                )
+
+
+class TestExistingGroups(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        groups = self.root / GROUPS_TD
+        groups.parent.mkdir(parents=True)
+        groups.write_text("""// def NotReal : DiagGroup<"comment">;
+def LifetimeSafetyInvalidation
+    : DiagGroup<"lifetime-safety-experimental-invalidation"> {
+  let Documentation = [{ def Fake : DiagGroup<"example">; }];
+}
+def Existing : DiagGroup<"c++26-extra", [Other]>;
+def : DiagGroup<"empty">;
+""")
+        self.groups = load_diagnostic_groups(self.root)
+
+    def test_resolves_pinned_names_without_guessing(self):
+        self.assertEqual(
+            self.groups,
+            {
+                "LifetimeSafetyInvalidation": "lifetime-safety-experimental-invalidation",
+                "Existing": "c++26-extra",
+            },
+        )
+        files = diagnostic_files("""+def warn_a : Warning<"first">,
++   InGroup<LifetimeSafetyInvalidation>;
++def warn_b : Warning<"second">, InGroup<Existing>;
++def warn_c : Warning<"third">, InGroup<Existing>;
++def warn_d : Warning<"unknown">, InGroup<NotInCheckout>;
++def note_a : Note<"fourth">, InGroup<Existing>;""")
+        self.assertEqual(
+            new_clang_diagnostics(files, self.groups),
+            {
+                "lifetime-safety-experimental-invalidation": "cpp",
+                "c++26-extra": "cpp",
+            },
+        )
+
+    def test_diff_wins_over_pinned_definition(self):
+        files = diagnostic_files(
+            '+def warn_new : Warning<"new">, InGroup<Existing>;',
+            '-def Existing : DiagGroup<"c++26-extra">;\n+def Existing : DiagGroup<"new-name">;',
+        )
+        self.assertEqual(new_clang_diagnostics(files, self.groups), {"new-name": "cpp"})
+
+    def test_context_resolves_an_existing_group_without_checkout(self):
+        files = diagnostic_files(
+            '+def warn_new : Warning<"new">, InGroup<Existing>;',
+            ' def Existing : DiagGroup<"existing">;\n+def Alias : DiagGroup<"alias", [Existing]>;',
+        )
+        self.assertEqual(new_clang_diagnostics(files), {"existing": "cpp"})
+
+    def test_ignores_edited_moved_or_regrouped_diagnostics(self):
+        for kinds in (
+            """-def warn_x : Warning<"old">, InGroup<Existing>;
++def warn_x : Warning<"edited">, InGroup<Existing>;""",
+            """ def warn_x : Warning<
+-  "old">,
++  "new">,
+   InGroup<Existing>;""",
+            """-def warn_x : Warning<
+@@ -50,0 +51,2 @@
++def warn_x : Warning<"moved">,
++  InGroup<Existing>;""",
+            """ def warn_x : Warning<"old">,
+-  InGroup<Other>;
++  InGroup<Existing>;""",
+            """+def note_x : Note<"note">, InGroup<Existing>;
++def err_x : Error<"error">, InGroup<Existing>;
++def warn_no_group : Warning<"warning">;""",
+        ):
+            with self.subTest(kinds=kinds):
+                self.assertEqual(
+                    new_clang_diagnostics(diagnostic_files(kinds), self.groups), {}
                 )
 
 

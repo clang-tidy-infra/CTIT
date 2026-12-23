@@ -20,7 +20,7 @@ from crash_detection.select_modified_checks import (
 )
 from pr_watcher.analyzer_checkers import new_analyzer_checkers, skip_reason
 from pr_watcher.bugfix_prs import Resolver, bugfix_skip_reason, fixed_checks
-from pr_watcher.clang_diagnostics import new_clang_diagnostics
+from pr_watcher.clang_diagnostics import load_diagnostic_groups, new_clang_diagnostics
 from pr_watcher.github_api import GitHubClient, GitHubError
 from testers.analyze import ANALYZER_PREFIX, DIAGNOSTIC_PREFIX
 
@@ -241,6 +241,7 @@ def collect_targets(
     since: str,
     include_drafts: bool,
     resolve: Resolver | None = None,
+    diagnostic_groups: dict[str, str] | None = None,
 ) -> list[CheckTarget]:
     """Turn recently active PRs into one target per new check, checker or flag.
 
@@ -259,7 +260,7 @@ def collect_targets(
                 print(f"PR #{number}: skipping {name}: {reason}")
                 continue
             languages[f"{ANALYZER_PREFIX}{name}"] = language
-        for flag, language in new_clang_diagnostics(files).items():
+        for flag, language in new_clang_diagnostics(files, diagnostic_groups).items():
             languages[f"{DIAGNOSTIC_PREFIX}{flag}"] = language
 
         bugfix: bool = False
@@ -331,7 +332,7 @@ def main() -> None:
     parser.add_argument(
         "--llvm-dir",
         default=LLVM_DIR,
-        help=f"LLVM checkout to look up existing checks in (default: {LLVM_DIR})",
+        help=f"LLVM checkout for existing checks and warning groups (default: {LLVM_DIR})",
     )
     parser.add_argument(
         "--output",
@@ -346,12 +347,13 @@ def main() -> None:
         sys.exit(1)
 
     resolve: Resolver | None = None
-    if args.include_bugfixes:
-        try:
+    try:
+        groups = load_diagnostic_groups(args.llvm_dir)
+        if args.include_bugfixes:
             resolve = check_resolver(args.llvm_dir, "HEAD")
-        except (OSError, RuntimeError) as error:
-            print(f"Error: {error}", file=sys.stderr)
-            sys.exit(1)
+    except (OSError, RuntimeError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)
 
     since: str = since_timestamp(args.since_hours)
     print(
@@ -359,7 +361,7 @@ def main() -> None:
     )
     try:
         targets: list[CheckTarget] = collect_targets(
-            GitHubClient(token), args.repo, since, args.include_drafts, resolve
+            GitHubClient(token), args.repo, since, args.include_drafts, resolve, groups
         )
     except GitHubError as error:
         print(f"Error: {error}", file=sys.stderr)
