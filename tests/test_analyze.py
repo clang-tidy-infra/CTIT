@@ -164,19 +164,53 @@ class TestCheckFlags(unittest.TestCase):
             with self.subTest(checks=checks):
                 self.assertEqual(check_flags(checks), ["-allow-no-checks"])
 
-    def test_diagnostic_group_is_enabled(self):
-        self.assertEqual(
-            check_flags("clang-diagnostic-lifetime-safety*"),
-            [
-                "-allow-no-checks",
-                "-extra-arg=-Wlifetime-safety-all",
-                "-extra-arg=-Wno-error=lifetime-safety-all",
-            ],
-        )
+    def test_experimental_lifetime_safety(self):
+        for suffix in (
+            "",
+            "*",
+            "-*",
+            "-invalidation",
+            "-field-origin-escape",
+            "-destructor-use",
+            "-future-warning",
+        ):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(
+                    check_flags(
+                        "clang-diagnostic-lifetime-safety-experimental" + suffix
+                    ),
+                    [
+                        "-allow-no-checks",
+                        "-extra-arg=-Wlifetime-safety-experimental",
+                        "-extra-arg=-Wno-error=lifetime-safety-experimental",
+                    ],
+                )
+
+    def test_lifetime_globs_spanning_both_groups(self):
         for checks in (
+            "clang-diagnostic-lifetime-safety*",
+            "clang-diagnostic-lifetime-safety-*",
+            "clang-diagnostic-lifetime-safety-*-invalidation",
+            "clang-diagnostic-lifetime-safety-*suggestions",
+            "clang-diagnostic-lifetime-safety*, clang-diagnostic-lifetime-safety-experimental-*",
+        ):
+            with self.subTest(checks=checks):
+                self.assertEqual(
+                    check_flags(checks),
+                    [
+                        "-allow-no-checks",
+                        "-extra-arg=-Wlifetime-safety-all",
+                        "-extra-arg=-Wno-error=lifetime-safety-all",
+                        "-extra-arg=-Wlifetime-safety-experimental",
+                        "-extra-arg=-Wno-error=lifetime-safety-experimental",
+                    ],
+                )
+
+    def test_diagnostic_group_is_enabled(self):
+        for checks in (
+            "clang-diagnostic-lifetime-safety-all",
             "clang-diagnostic-lifetime-safety-use-after-scope",
             "clang-diagnostic-lifetime-safety-use-after-*",
-            "clang-diagnostic-lifetime-safety-*suggestions",
             "clang-diagnostic-lifetime-safety-noescape",
         ):
             with self.subTest(checks=checks):
@@ -416,6 +450,8 @@ class TestRunClangTidy(unittest.TestCase):
 
         args = mock_popen.call_args[0][0]
         self.assertIn("-extra-arg=-Wlifetime-safety-all", args)
+        self.assertIn("-extra-arg=-Wlifetime-safety-experimental", args)
+        self.assertIn("-checks=-*,clang-diagnostic-lifetime-safety*", args)
         # The file regex must stay the last, positional argument.
         self.assertEqual(args[-1], "^/src/src/.*")
 
