@@ -50,7 +50,7 @@ jobs:
         if: env.INCLUDE_BUGFIXES == 'true'
         run: git submodule update --init --depth 1 llvm-project
 
-      - name: Find pull requests adding new clang-tidy checks or analyzer checkers
+      - name: Find clang-tidy checks, analyzer checkers and Clang warnings
         env:
           GITHUB_TOKEN: ${{ github.token }}
           INCLUDE_DRAFTS: ${{ inputs.include_drafts && 'true' || 'false' }}

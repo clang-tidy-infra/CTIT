@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find llvm-project pull requests that add a clang-tidy check or analyzer checker."""
+"""Find LLVM pull requests adding clang-tidy checks, analyzer checkers or Clang warnings."""
 
 from __future__ import annotations
 
@@ -20,8 +20,9 @@ from crash_detection.select_modified_checks import (
 )
 from pr_watcher.analyzer_checkers import new_analyzer_checkers, skip_reason
 from pr_watcher.bugfix_prs import Resolver, bugfix_skip_reason, fixed_checks
+from pr_watcher.clang_diagnostics import new_clang_diagnostics
 from pr_watcher.github_api import GitHubClient, GitHubError
-from testers.analyze import ANALYZER_PREFIX
+from testers.analyze import ANALYZER_PREFIX, DIAGNOSTIC_PREFIX
 
 LLVM_REPO = "llvm/llvm-project"
 LLVM_DIR = "llvm-project"
@@ -35,6 +36,8 @@ SEARCH_FILTERS: tuple[str, ...] = (
     '"clang-tidy" in:title',
     'label:"clang:static analyzer"',
     '"analyzer" in:title',
+    # LLVM's path label covers clang/include/clang/Basic/Diagnostic*.td.
+    'label:"clang:frontend"',
 )
 
 _TIDY_ROOT = "clang-tools-extra/clang-tidy/"
@@ -210,7 +213,7 @@ def since_timestamp(hours: int, now: datetime | None = None) -> str:
 def search_recent_prs(
     client: GitHubClient, repo: str, since: str, include_drafts: bool
 ) -> list[dict[str, Any]]:
-    """Return open PRs touching clang-tidy that saw activity since ``since``."""
+    """Return open candidate PRs that saw activity since ``since``."""
     seen: set[int] = set()
     prs: list[dict[str, Any]] = []
     for search_filter in SEARCH_FILTERS:
@@ -239,7 +242,7 @@ def collect_targets(
     include_drafts: bool,
     resolve: Resolver | None = None,
 ) -> list[CheckTarget]:
-    """Turn recently active PRs into one target per new check or checker.
+    """Turn recently active PRs into one target per new check, checker or flag.
 
     If *resolve* is given, also add targets for PRs that fix existing checks.
     """
@@ -256,6 +259,8 @@ def collect_targets(
                 print(f"PR #{number}: skipping {name}: {reason}")
                 continue
             languages[f"{ANALYZER_PREFIX}{name}"] = language
+        for flag, language in new_clang_diagnostics(files).items():
+            languages[f"{DIAGNOSTIC_PREFIX}{flag}"] = language
 
         bugfix: bool = False
         if resolve and not languages:
@@ -350,7 +355,7 @@ def main() -> None:
 
     since: str = since_timestamp(args.since_hours)
     print(
-        f"Searching {args.repo} for clang-tidy and analyzer PRs updated since {since}"
+        f"Searching {args.repo} for clang-tidy, analyzer and frontend PRs updated since {since}"
     )
     try:
         targets: list[CheckTarget] = collect_targets(

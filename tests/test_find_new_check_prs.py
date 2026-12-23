@@ -17,6 +17,7 @@ from tests.test_analyzer_checkers import (
     pull_files,
 )
 from tests.test_bugfix_prs import INCLUDE_CLEANER, check_run, pull_file, resolve
+from tests.test_clang_diagnostics import FENV, GROUP, PURE, diagnostic_files
 
 TIDY_ROOT = "clang-tools-extra/clang-tidy"
 DOCS_ROOT = "clang-tools-extra/docs/clang-tidy/checks"
@@ -219,7 +220,7 @@ class FakeSearchClient:
 
     def paginate(self, path, params=None, items_key=None):
         self.queries.append((params or {}).get("q", ""))
-        return self.pages.pop(0)
+        return self.pages.pop(0) if self.pages else []
 
 
 class TestSearchRecentPrs(unittest.TestCase):
@@ -231,8 +232,6 @@ class TestSearchRecentPrs(unittest.TestCase):
                     {"number": 1, "updated_at": "2026-09-13T00:00:00Z", "draft": False},
                     {"number": 2, "updated_at": "2026-09-13T10:00:00Z", "draft": False},
                 ],
-                [],
-                [],
             ]
         )
         prs = search_recent_prs(
@@ -240,6 +239,7 @@ class TestSearchRecentPrs(unittest.TestCase):
         )
         self.assertEqual([pull["number"] for pull in prs], [2, 1])
         self.assertEqual(len(client.queries), len(SEARCH_FILTERS))
+        self.assertTrue(any('label:"clang:frontend"' in q for q in client.queries))
         for query in client.queries:
             self.assertIn("repo:llvm/llvm-project is:pr is:open", query)
             self.assertIn("updated:>=2026-09-12T00:00:00Z", query)
@@ -247,9 +247,6 @@ class TestSearchRecentPrs(unittest.TestCase):
     def test_drops_drafts_unless_requested(self):
         pages = [
             [{"number": 3, "updated_at": "2026-09-13T00:00:00Z", "draft": True}],
-            [],
-            [],
-            [],
         ]
         self.assertEqual(
             search_recent_prs(FakeSearchClient(pages), "r", "since", False), []
@@ -327,6 +324,25 @@ class TestCollectTargets(unittest.TestCase):
             [(t.check_name, t.language, t.head_sha) for t in targets],
             [("clang-analyzer-unix.fsetpos", "c", "sha234672")],
         )
+
+    def test_groups_clang_warnings_before_bugfixes_and_reads_each_head_once(self):
+        client = FakePullClient(
+            {
+                237924: BUGFIX_FILES,
+                217817: diagnostic_files(PURE, GROUP, "Sema/attr-const-pure.c"),
+                199009: diagnostic_files(FENV),
+            }
+        )
+        targets, _ = self._collect(client, resolve)
+        self.assertEqual(
+            [(t.check_name, t.language, t.head_sha, t.bugfix) for t in targets],
+            [
+                ("clang-diagnostic-invalid-pure-attribute", "c", "sha217817", False),
+                ("clang-diagnostic-fenv-access", "cpp", "sha199009", False),
+                ("misc-include-cleaner", "cpp", "sha237924", True),
+            ],
+        )
+        self.assertEqual(len(client.gets), 3)
 
     def test_logs_skipped_analyzer_checker(self):
         td_patch = '@@ -1 +1 @@\n+def NoDeleteChecker : Checker<"NoDeleteChecker">,\n'
