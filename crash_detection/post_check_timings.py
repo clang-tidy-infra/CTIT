@@ -4,6 +4,7 @@
 Each run adds one comment to the open issue labelled ``check-timings`` and
 opens that issue if there is none. The comment compares the timings with the
 previous comment on the issue, so the issue is also the history of timings.
+Older comments are hidden as outdated but stay readable.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from typing import Any
 
 from crash_detection.parse_check_profile import combine_profiles, load_profiles
 from pr_watcher.github_api import PAGE_SIZE, GitHubClient, GitHubError
+from testers.hide_earlier_runs import hide_earlier_runs
 
 TRACKING_LABEL = "check-timings"
 TRACKING_TITLE = "Daily check timings"
@@ -342,6 +344,11 @@ def post_comment(client: GitHubClient, repo: str, number: int, body: str) -> str
     comment: dict[str, Any] = client.post(
         f"repos/{repo}/issues/{number}/comments", {"body": body}
     )
+    try:
+        hide_earlier_runs(client, repo, number, comment["id"])
+    except GitHubError as error:
+        # The timings are posted; only the older comments stay expanded.
+        print(f"Warning: could not hide older timings: {error}", file=sys.stderr)
     url: str = comment["html_url"]
     return url
 

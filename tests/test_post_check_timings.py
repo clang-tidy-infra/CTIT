@@ -1,4 +1,7 @@
+import io
 import unittest
+from contextlib import redirect_stderr
+from unittest.mock import MagicMock
 
 from crash_detection.post_check_timings import (
     TimingsRecord,
@@ -10,6 +13,7 @@ from crash_detection.post_check_timings import (
     format_marker,
     notable_changes,
     parse_comment,
+    post_comment,
 )
 from pr_watcher.github_api import GitHubError
 
@@ -226,6 +230,53 @@ class TestTrackingIssue(unittest.TestCase):
         client = FakeClient(fail_label="403 Forbidden")
         with self.assertRaises(GitHubError):
             create_tracking_issue(client, "org/repo")
+
+
+class TestPostComment(unittest.TestCase):
+    def _client(self, hide_error=None):
+        client = MagicMock()
+        client.post.return_value = {"id": 3, "html_url": "https://x/3"}
+        nodes = [
+            {
+                "id": "IC_1",
+                "databaseId": 1,
+                "isMinimized": False,
+                "author": {"login": "github-actions"},
+                "body": "old timings",
+            },
+            {
+                "id": "IC_2",
+                "databaseId": 2,
+                "isMinimized": False,
+                "author": {"login": "dev"},
+                "body": "Why is this check slow?",
+            },
+            {
+                "id": "IC_3",
+                "databaseId": 3,
+                "isMinimized": False,
+                "author": {"login": "github-actions"},
+                "body": "new timings",
+            },
+        ]
+        page = {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}
+        listing = {"repository": {"issue": {"comments": page}}}
+        client.graphql.side_effect = [listing, hide_error or None]
+        return client
+
+    def test_hides_older_timings(self):
+        client = self._client()
+        self.assertEqual(post_comment(client, "o/r", 7, "body"), "https://x/3")
+        client.post.assert_called_once_with(
+            "repos/o/r/issues/7/comments", {"body": "body"}
+        )
+        self.assertEqual(client.graphql.call_args_list[-1].args[1], {"id": "IC_1"})
+
+    def test_posts_even_if_hiding_fails(self):
+        client = self._client(GitHubError("forbidden"))
+        with redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(post_comment(client, "o/r", 7, "body"), "https://x/3")
+        self.assertIn("could not hide older timings", stderr.getvalue())
 
 
 if __name__ == "__main__":

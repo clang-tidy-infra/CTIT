@@ -73,19 +73,31 @@ def earlier_runs(
     ]
 
 
+def hide_earlier_runs(
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    run_comment: int,
+    trigger: int | None = None,
+) -> int:
+    """Hide what earlier runs left on the issue and return how many comments."""
+    comments = issue_comments(client, repo, number)
+    hidden = earlier_runs(comments, run_comment, trigger)
+    for comment_id in hidden:
+        client.graphql(_HIDE, {"id": comment_id})
+    return len(hidden)
+
+
 def main() -> None:
-    client = GitHubClient(os.environ["GITHUB_TOKEN"])
-    repo = os.environ["REPO"]
     trigger = os.environ.get("COMMENT_ID")
-    comments = issue_comments(client, repo, int(os.environ["ISSUE_NUMBER"]))
-    hidden = earlier_runs(
-        comments,
+    count = hide_earlier_runs(
+        GitHubClient(os.environ["GITHUB_TOKEN"]),
+        os.environ["REPO"],
+        int(os.environ["ISSUE_NUMBER"]),
         int(os.environ["REPORT_COMMENT_ID"]),
         int(trigger) if trigger else None,
     )
-    for comment_id in hidden:
-        client.graphql(_HIDE, {"id": comment_id})
-    print(f"Hid {len(hidden)} comments of earlier runs")
+    print(f"Hid {count} comments of earlier runs")
 
 
 if __name__ == "__main__":
