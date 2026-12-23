@@ -7,6 +7,7 @@ from unittest.mock import patch
 from crash_detection.detect_crashes import Crash
 from testers.generate_report import (
     MAX_ANALYZER_NOTES,
+    MAX_CHECK_TIMES,
     MAX_CRASH_EXAMPLES,
     Issue,
     Note,
@@ -19,6 +20,7 @@ from testers.generate_report import (
     parse_log_file,
     write_ai_report_template,
     write_baseline_comparison,
+    write_check_times,
     write_project_details,
     write_summary_table,
 )
@@ -898,7 +900,75 @@ class TestWriteAiReportTemplate(unittest.TestCase):
         self.assertNotIn("**Summary**", output)
 
 
+def _profile(**walls):
+    """A run-clang-tidy profile table with the given wall seconds per check."""
+    rows = [
+        f"    0.0000 (  0.0%)    0.0000 (  0.0%)    0.0000 (  0.0%)"
+        f"    {wall:.4f} ( 50.0%)  {check.replace('_', '-')}\n"
+        for check, wall in walls.items()
+    ]
+    return "".join(
+        [
+            "                          clang-tidy checks profiling\n",
+            "  Total Execution Time: 1.0000 seconds (1.0000 wall clock)\n",
+            *rows,
+        ]
+    )
+
+
+class TestWriteCheckTimes(unittest.TestCase):
+    def _write(self, baseline, current):
+        f = io.StringIO()
+        write_check_times(f, baseline, current)
+        return f.getvalue()
+
+    def test_biggest_change_first(self):
+        output = self._write(
+            {"misc-a": 10.0, "misc-b": 20.0, "misc-gone": 1.0},
+            {"misc-a": 30.0, "misc-b": 21.0, "misc-new": 2.0},
+        )
+        rows = [line for line in output.splitlines() if line.startswith("| `")]
+        self.assertEqual(
+            rows,
+            [
+                "| `misc-a` | 10.00 | 30.00 | +20.00 (+200.0%) |",
+                "| `misc-new` | - | 2.00 | new |",
+                "| `misc-b` | 20.00 | 21.00 | +1.00 (+5.0%) |",
+                "| `misc-gone` | 1.00 | - | removed |",
+            ],
+        )
+        self.assertIn("### Check time", output)
+
+    def test_needs_both_profiles(self):
+        self.assertEqual(self._write({}, {"misc-a": 1.0}), "")
+        self.assertEqual(self._write({"misc-a": 1.0}, {}), "")
+
+    def test_lists_only_the_biggest_changes(self):
+        checks = {f"misc-{i:02}": float(i) for i in range(MAX_CHECK_TIMES + 3)}
+        output = self._write(checks, {check: 0.0 for check in checks})
+        self.assertNotIn("`misc-00`", output)
+        self.assertIn(f"`misc-{MAX_CHECK_TIMES + 2:02}`", output)
+        self.assertIn("...and 3 more checks.", output)
+
+
 class TestGenerateReport(unittest.TestCase):
+    def test_compares_check_time_with_baseline(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            baseline = os.path.join(tmp_dir, "baseline")
+            os.mkdir(baseline)
+            for directory, wall in ((tmp_dir, 6.0), (baseline, 2.0)):
+                for project in ("one", "two"):
+                    with open(os.path.join(directory, f"{project}.log"), "w") as f:
+                        f.write(_profile(misc_check=wall / 2))
+            output = os.path.join(tmp_dir, "issue.md")
+            generate_report(tmp_dir, output, baseline, "abc123")
+            with open(output) as f:
+                report = f.read()
+            self.assertIn("| `misc-check` | 2.00 | 6.00 | +4.00 (+200.0%) |", report)
+            self.assertLess(
+                report.index("### Check time"), report.index(RESULTS_MARKER)
+            )
+
     def test_baseline_comparison_and_slimming(self):
         from slim_comment import slim_comment
 
@@ -919,6 +989,7 @@ class TestGenerateReport(unittest.TestCase):
             with open(output) as f:
                 report = f.read()
             self.assertIn("abc123", report)
+            self.assertNotIn("### Check time", report)
             self.assertIn("PR warning", report)
             self.assertIn("Baseline warning", report)
             self.assertIn("| 2.00 |", report)

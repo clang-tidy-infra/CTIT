@@ -49,7 +49,7 @@ or reviewer to comment `/redo` on it. Their comment starts the run.
 | `PR_URL`             | No       | URL of the `llvm/llvm-project` pull request to test. Omit it to test a check that already exists on LLVM `main`.                                    |
 | `CHECK_NAME`         | Yes      | The clang-tidy check to run, for example `bugprone-argument-comment`. Glob patterns such as `bugprone-*` also work.                                 |
 | `OPTION_NAME: VALUE` | No       | Check options, one per line. CTIT adds the `CHECK_NAME.` prefix for you, so write `VariableCase`, not `readability-identifier-naming.VariableCase`. |
-| `/baseline`          | No       | Also run the check on unpatched LLVM `main` and list the diagnostics the PR adds or removes. Only works with a `PR_URL`.                            |
+| `/baseline`          | No       | Also run the check on unpatched LLVM `main`, list the diagnostics the PR adds or removes, and compare check times. Only works with a `PR_URL`.      |
 | `/profile`           | No       | Build the test projects using Clang 21 with `libstdcxx-15` (the default), `libstdcxx-13`, or `libcxx-21`; or Clang 22 with `libcxx-24` (snapshot). |
 
 ### Examples
