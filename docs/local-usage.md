@@ -81,13 +81,15 @@ build the static analyzer, see below). It uses `sccache` automatically
 when it is installed.
 
 To compare against unpatched LLVM, analyze with an unpatched clang-tidy first,
-then pass both log directories to `report`:
+then pass both log directories to `report` and, for the AI analysis,
+`report-template`:
 
 ```bash
 ctit analyze --check-name my-check --clang-tidy-binary /path/to/unpatched/clang-tidy \
   --log-dir logs/baseline
 ctit analyze --check-name my-check --clang-tidy-binary llvm-project/build/bin/clang-tidy
 ctit report --baseline-log-dir logs/baseline
+ctit report-template --baseline-log-dir logs/baseline
 ```
 
 ## Static analyzer checks
@@ -149,7 +151,7 @@ Run `ctit <command> --help` for the full list of options.
 | `ctit configure`       | Runs CMake for each project, builds required targets, and removes project `.clang-tidy` files so they cannot override the check. | `--work-dir`, `--config`                                                                                                                                         |
 | `ctit analyze`         | Runs the check on every project with `run-clang-tidy`.                                                                           | `--check-name` (required), `--clang-tidy-binary`, `--run-tidy-script`, `--tidy-config`, `--log-dir` (default `logs`), `--skip-headers`, `--enable-check-profile` |
 | `ctit report`          | Writes a Markdown report of all diagnostics.                                                                                     | `--log-dir`, `--output` (default `issue.md`), `--baseline-log-dir`, `--baseline-revision`                                                                        |
-| `ctit report-template` | Writes `report.md`, the table the AI agent fills in with true or false positive verdicts. See [AGENTS.md](../AGENTS.md).         | `--log-dir`, `--output`                                                                                                                                          |
+| `ctit report-template` | Writes `report.md`, the table the AI agent fills in with true or false positive verdicts. See [AGENTS.md](../AGENTS.md).         | `--log-dir`, `--output`, `--baseline-log-dir` (only the diagnostics that changed get rows)                                                                       |
 
 Set `CTIT_JOBS` to limit how many clang-tidy processes `analyze` runs in
 parallel.

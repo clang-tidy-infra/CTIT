@@ -9,6 +9,9 @@ from integration test results and determine whether each warning is a
 ```text
 .
 ├── issue.md                          # Generated report with all warnings
+├── logs/<project>.log                # Full clang-tidy output for each project
+├── logs/baseline/<project>.log       # The same for unpatched LLVM, if compared
+├── patch.diff                        # The PR's changes, if a PR is tested
 ├── test_projects/<project>/          # Cloned source of each test project
 │   └── <relative_path>               # Files referenced in warnings
 ├── llvm-project/                     # LLVM monorepo (with the PR patch applied, if any)
@@ -90,12 +93,23 @@ documentation. Do not assume upstream's latest behavior matches the tested revis
 The file `report.md` already exists as a **pre-filled table with one row per
 warning**, in the same order as `issue.md`. Your job is to **edit it in place**:
 replace the `TBD` cells in the `Verdict` and `Rationale` columns, then update
-the `**Summary**` line counts at the bottom.
+the counts in the `**Summary**` line under the table.
 
-If `issue.md` includes baseline results, analyze only the PR diagnostics listed
-in `report.md`. Baseline diagnostics are reference data and do not require
-separate verdicts. A warning also appearing in the baseline is not necessarily
-a true positive.
+If `issue.md` compares the PR with a baseline run, `report.md` instead has a
+`New in PR` and a `Removed in PR` table with only the diagnostics that changed,
+in the order of the lists with the same names in `issue.md`. Those lists may be
+cut short; every diagnostic is also in the PR diagnostics or Baseline
+diagnostics section and in `logs/<project>.log` or `logs/baseline/<project>.log`.
+
+- A **New in PR** row is a warning that only the patched clang-tidy reports. TP
+  means the PR finds a real issue the baseline missed, FP means the PR
+  introduced a false positive.
+- A **Removed in PR** row is a warning that only the unpatched clang-tidy
+  reports. Judge that warning as the baseline reported it: FP means the PR
+  fixed a false positive, TP means the PR lost a true positive. `llvm-project/`
+  holds the patched check, so read `patch.diff` to see what the PR changed.
+
+The diagnostics that did not change need no verdicts.
 
 Process rows top-to-bottom. For each row:
 
@@ -120,7 +134,8 @@ Process rows top-to-bottom. For each row:
    you may write `Same as #N` instead of repeating the full rationale.
 
 When all rows are filled, replace the three `TBD` counts in the
-`**Summary**: TBD True Positives, TBD False Positives, TBD Uncertain ...` line.
+`**Summary**: TBD True Positives, TBD False Positives, TBD Uncertain ...` line
+under each table.
 
 ## Compiler Warning Verdicts
 

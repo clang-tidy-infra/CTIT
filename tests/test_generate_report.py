@@ -17,6 +17,7 @@ from testers.generate_report import (
     generate_report,
     get_relative_path,
     parse_log_file,
+    write_ai_report_template,
     write_baseline_comparison,
     write_project_details,
     write_summary_table,
@@ -840,6 +841,61 @@ class TestWriteBaselineComparison(unittest.TestCase):
         self.assertGreater(shown, 0)
         self.assertLess(shown, 10)
         self.assertIn(f"_...and {10 - shown} more.", output)
+
+
+class TestWriteAiReportTemplate(unittest.TestCase):
+    def _write(self, results, baseline=None):
+        f = io.StringIO()
+        write_ai_report_template(f, results, CURL_URLS, baseline)
+        return f.getvalue()
+
+    def test_lists_every_diagnostic_without_baseline(self):
+        output = self._write(
+            [_result("curl", ("a.c", 1, "c"), ("b.c", 2, "c")), _result("p")]
+        )
+        self.assertIn(
+            "| 1 | curl | TBD | TBD | "
+            "[a.c:1](https://github.com/curl/curl/blob/abc/a.c#L1) |",
+            output,
+        )
+        self.assertIn("| 2 | curl | TBD | TBD |", output)
+        self.assertNotIn("New in PR", output)
+        self.assertIn(
+            "**Summary**: TBD True Positives, TBD False Positives, "
+            "TBD Uncertain out of 2 total warnings.",
+            output,
+        )
+
+    def test_lists_only_changed_diagnostics_with_baseline(self):
+        output = self._write(
+            [_result("p", ("same.c", 1, "c"), ("new.c", 2, "c"))],
+            [_result("p", ("same.c", 1, "c"), ("gone.c", 3, "c"))],
+        )
+        self.assertNotIn("same.c", output)
+        new = output.index("#### New in PR")
+        removed = output.index("#### Removed in PR")
+        self.assertLess(new, output.index("| 1 | p | TBD | TBD | new.c:2 |"))
+        self.assertLess(removed, output.index("| 2 | p | TBD | TBD | gone.c:3 |"))
+        summary = (
+            "**Summary**: TBD True Positives, TBD False Positives, "
+            "TBD Uncertain out of 1 total warnings."
+        )
+        self.assertEqual(output.count(summary), 2)
+        self.assertLess(new, output.index(summary), removed)
+
+    def test_skips_an_empty_table(self):
+        output = self._write([_result("p")], [_result("p", ("gone.c", 3, "c"))])
+        self.assertNotIn("New in PR", output)
+        self.assertIn("| 1 | p | TBD | TBD | gone.c:3 |", output)
+        self.assertEqual(output.count("**Summary**"), 1)
+
+    def test_nothing_changed(self):
+        output = self._write(
+            [_result("p", ("a.c", 1, "c"))], [_result("p", ("a.c", 1, "c"))]
+        )
+        self.assertIn("_No warnings to analyze._", output)
+        self.assertNotIn("| # |", output)
+        self.assertNotIn("**Summary**", output)
 
 
 class TestGenerateReport(unittest.TestCase):

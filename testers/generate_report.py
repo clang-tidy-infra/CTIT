@@ -261,6 +261,27 @@ def diff_against_baseline(
     return diffs
 
 
+def analyzed_diagnostics(
+    results: list[ProjectResult], baseline_results: list[ProjectResult] | None
+) -> list[tuple[str, list[tuple[str, Issue]]]]:
+    """Returns the (project, diagnostic) pairs the AI judges, in titled groups.
+
+    Without a baseline, that is every diagnostic of the run, in one untitled
+    group. With a baseline, it is only what the PR added or removed; a removed
+    diagnostic comes from the baseline run.
+    """
+    if baseline_results is None:
+        return [("", [(res.name, issue) for res in results for issue in res.issues])]
+    diffs = diff_against_baseline(results, baseline_results)
+    return [
+        ("New in PR", [(diff.name, issue) for diff in diffs for issue in diff.new]),
+        (
+            "Removed in PR",
+            [(diff.name, issue) for diff in diffs for issue in diff.removed],
+        ),
+    ]
+
+
 def _count(number: int, noun: str) -> str:
     return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
@@ -480,36 +501,50 @@ def write_ai_report_template(
     f: TextIO,
     results: list[ProjectResult],
     project_urls: dict[str, str],
+    baseline_results: list[ProjectResult] | None = None,
 ) -> None:
     """Writes a pre-filled FP-analysis table for the AI to complete in place.
 
     One row per warning; the AI replaces the TBD cells in Verdict and Rationale
-    and the TBD counts in the Summary line. Other columns must stay untouched.
+    and the TBD counts in the Summary line under each table. Other columns must
+    stay untouched.
+    With a baseline, only the new and the removed warnings get rows, in a table
+    each, numbered on from one table to the next.
     """
     f.write("### AI FP Analysis\n\n")
-    f.write("| # | Project | Verdict | Rationale | Location |\n")
-    f.write("| :--- | :--- | :--- | :--- | :--- |\n")
+    if baseline_results is not None:
+        f.write(
+            "Only the diagnostics that changed against the baseline are analyzed. "
+            "A removed diagnostic is judged as the baseline reported it.\n\n"
+        )
 
+    groups = [
+        (title, rows)
+        for title, rows in analyzed_diagnostics(results, baseline_results)
+        if rows
+    ]
     n = 0
-    for res in results:
-        base_url = project_urls.get(res.name)
-        for issue in res.issues:
+    for title, rows in groups:
+        if title:
+            f.write(f"#### {title}\n\n")
+        f.write("| # | Project | Verdict | Rationale | Location |\n")
+        f.write("| :--- | :--- | :--- | :--- | :--- |\n")
+        for project, issue in rows:
             n += 1
+            base_url = project_urls.get(project)
             if base_url:
                 link = f"{base_url}/{issue.file_path}#L{issue.line}"
                 loc_text = f"[{issue.file_path}:{issue.line}]({link})"
             else:
                 loc_text = f"{issue.file_path}:{issue.line}"
-            f.write(f"| {n} | {res.name} | TBD | TBD | {loc_text} |\n")
+            f.write(f"| {n} | {project} | TBD | TBD | {loc_text} |\n")
+        f.write(
+            f"\n**Summary**: TBD True Positives, TBD False Positives, "
+            f"TBD Uncertain out of {len(rows)} total warnings.\n\n"
+        )
 
     if n == 0:
-        f.write("\n_No warnings to analyze._\n")
-        return
-
-    f.write(
-        f"\n**Summary**: TBD True Positives, TBD False Positives, "
-        f"TBD Uncertain out of {n} total warnings.\n"
-    )
+        f.write("_No warnings to analyze._\n")
 
 
 def generate_markdown(
@@ -607,12 +642,17 @@ def generate_report(
     )
 
 
-def generate_template(log_dir: str, output: str) -> None:
+def generate_template(
+    log_dir: str, output: str, baseline_log_dir: str | None = None
+) -> None:
     """Writes the pre-filled FP-analysis template for the AI to complete."""
     results, project_urls = _load_results(log_dir)
+    baseline_results = None
+    if baseline_log_dir is not None:
+        baseline_results, _ = _load_results(baseline_log_dir)
     try:
         with open(output, "w") as f:
-            write_ai_report_template(f, results, project_urls)
+            write_ai_report_template(f, results, project_urls, baseline_results)
         print(f"FP-analysis template generated: {output}")
     except OSError as e:
         print(f"Error writing template to {output}: {e}", file=sys.stderr)
