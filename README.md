@@ -118,6 +118,8 @@ still request a run with `/redo` on an existing issue.
 
 - If a pull request adds a clang-tidy check or an analyzer checker, CTIT opens a
   `[Test] CHECK_NAME` issue.
+- If it adds a C or C++ warning flag, CTIT opens a
+  `[Test] clang-diagnostic-<flag>` issue that compares against unpatched LLVM.
 - If it only fixes existing clang-tidy checks, CTIT opens a
   `[Bugfix] CHECK_NAME` issue with `/baseline` for each of them. The pull
   request must target `main` and pass `Build and Test Linux`. If it also changes
