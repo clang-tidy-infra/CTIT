@@ -281,7 +281,14 @@ jobs:
         run: bash apply_patch.sh apply
 
       - name: Build clang-tidy
-        run: bash build.sh
+        shell: bash
+        run: |
+          if ! bash build.sh 2>&1 | tee build.log; then
+            if [ -n "$PR_LINK" ]; then
+              echo "PATCH_FAILURE=build" >> "$GITHUB_ENV"
+            fi
+            exit 1
+          fi
 
       - name: Run clang-tidy on test projects
         run: >

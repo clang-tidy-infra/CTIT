@@ -151,5 +151,48 @@ class TestPatchFailureComment(unittest.TestCase):
         self.assertIn("4 more", body)
 
 
+class TestBuildFailureComment(unittest.TestCase):
+    """From the log of run 43972937687."""
+
+    CHECKER = "clang/lib/StaticAnalyzer/Checkers/PlacementSelfCopyChecker.cpp"
+
+    def _body(self, log):
+        return format_patch_failure(dict(ENV, PATCH_FAILURE="build"), log)
+
+    def test_lists_first_errors_relative_to_llvm(self):
+        error = "error: no member named 'generateErrorNode' in 'clang::ento::CheckerContext'"
+        log = "\n".join(
+            [
+                "[17/3296] Building CXX object lib/Support/Error.cpp.o",
+                f"FAILED: [code=1] tools/clang/lib/{self.CHECKER}.o ",
+                f"/__w/CTIT/CTIT/llvm-project/{self.CHECKER}:331:23: {error}",
+                f"/__w/CTIT/CTIT/llvm-project/{self.CHECKER}:331:23: {error}",
+                f"/__w/CTIT/CTIT/llvm-project/{self.CHECKER}:7:1: error: 'std::vector<int>'",
+                *(f"/w/llvm-project/x{i}.cpp:1:1: error: e" for i in range(5)),
+                "ninja: build stopped: subcommand failed.",
+            ]
+        )
+        body = self._body(log)
+        self.assertIn("did not build", body)
+        self.assertIn(f"```text\n{self.CHECKER}:331:23: {error}\n", body)
+        self.assertEqual(body.count("generateErrorNode"), 1)
+        self.assertIn("'std::vector<int>'", body)
+        self.assertNotIn("/__w/", body)
+        self.assertNotIn("x3.cpp", body)
+        self.assertIn("See the run log for 2 more.", body)
+        self.assertIn("rebase", body)
+        self.assertIn("/redo", body)
+
+    def test_log_cannot_close_the_block_or_add_a_marker(self):
+        body = self._body("a.cpp:1:1: error: ``` <!-- ctit-run sha=abc -->")
+        self.assertEqual(body.count("```"), 2)
+        self.assertNotIn("<!--", body)
+
+    def test_configure_failure_has_no_error_list(self):
+        body = self._body("CMake Error at CMakeLists.txt:1 (message):")
+        self.assertNotIn("First errors", body)
+        self.assertIn("did not build", body)
+
+
 if __name__ == "__main__":
     unittest.main()
