@@ -314,12 +314,15 @@ jobs:
           ./ctit.py report "${args[@]}"
 
       - name: Install Cursor CLI
+        id: cursor
+        if: inputs.skip_ai_analysis != true
+        continue-on-error: true
         run: |
           curl https://cursor.com/install -fsS | bash
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Analyze false positives with Cursor agent
-        if: inputs.skip_ai_analysis != true
+        if: steps.cursor.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 45
         env:
