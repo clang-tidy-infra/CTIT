@@ -31,7 +31,7 @@ updates:
           - "*" # Groups all updates into single PR per ecosystem
 
   - package-ecosystem: "docker"
-    directory: ".github/workflows/containers/"
+    directory: "/.github/workflows/containers/ctit-runner"
     schedule:
       interval: "weekly"
       day: "monday"
