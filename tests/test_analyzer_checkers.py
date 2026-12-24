@@ -42,6 +42,24 @@ class TestNewAnalyzerCheckers(unittest.TestCase):
         files = pull_files(FSETPOS_TD_PATCH, FSETPOS_DOCS_PATCH)
         self.assertEqual(new_analyzer_checkers(files), {"unix.fsetpos": "c"})
 
+    def test_cpp_test_wins_over_a_c_only_heading(self):
+        """llvm/llvm-project#239272 documents core.UnsequencedAccess as (C)."""
+        files = pull_files(FSETPOS_TD_PATCH, FSETPOS_DOCS_PATCH)
+        tests = [
+            {"filename": "clang/test/Analysis/fsetpos.c", "status": "added"},
+            {"filename": "clang/test/Analysis/fsetpos.cpp", "status": "added"},
+        ]
+        self.assertEqual(new_analyzer_checkers(files + tests), {"unix.fsetpos": "cpp"})
+
+    def test_only_c_tests_or_a_removed_cpp_test_keep_c(self):
+        files = pull_files(FSETPOS_TD_PATCH, FSETPOS_DOCS_PATCH)
+        tests = [
+            {"filename": "clang/test/Analysis/fsetpos.c", "status": "added"},
+            {"filename": "clang/test/Analysis/old.cpp", "status": "removed"},
+            {"filename": "clang/test/Sema/other.cpp", "status": "added"},
+        ]
+        self.assertEqual(new_analyzer_checkers(files + tests), {"unix.fsetpos": "c"})
+
     def test_reads_rst_headings(self):
         """llvm/llvm-project#221184 still documents its checker in checkers.rst."""
         td_patch = (
