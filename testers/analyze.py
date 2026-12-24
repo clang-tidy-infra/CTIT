@@ -5,12 +5,14 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import sys
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 
 from testers.config import CONFIG_FILE, PROJECTS_DIR, Project, load_projects
+from testers.fixits import APPLY_TOOL, check_fixits, find_apply_tool, write_result
 from testers.toolchain import Toolchain, is_clang, write_record
 
 DEFAULT_CLANG_TIDY_BIN = "clang-tidy"
@@ -230,6 +232,7 @@ def run_clang_tidy(
     tidy_config: str | None,
     skip_headers: bool = False,
     profile: bool = False,
+    fixes_dir: str | None = None,
 ) -> bool:
     """Run run-clang-tidy.py and save output to log file.
 
@@ -261,6 +264,9 @@ def run_clang_tidy(
 
     if tidy_config:
         cmd.append(f"-config={tidy_config}")
+
+    if fixes_dir:
+        cmd += ["-export-fixes", fixes_dir]
 
     if file_regex:
         full_regex = f"^{re.escape(source_dir)}/{file_regex}"
@@ -353,10 +359,12 @@ def analyze_project(
     skip_headers: bool = False,
     profile: bool = False,
     toolchain: Toolchain | None = None,
+    apply_tool: str | None = None,
 ) -> bool:
     """Run clang-tidy analysis on a single project.
 
-    Return False if clang-tidy did not start.
+    Return False if clang-tidy did not start. The fix-its are checked if
+    *apply_tool*, the path of clang-apply-replacements, is given.
     """
     source_dir = os.path.abspath(source_dir)
     build_dir = build_dir_for(source_dir, toolchain)
@@ -364,19 +372,27 @@ def analyze_project(
 
     print(f"[{project.name}] Starting analysis for check: {check_name}")
 
-    started = run_clang_tidy(
-        clang_tidy_bin,
-        run_tidy_script,
-        build_dir,
-        check_name,
-        source_dir,
-        config.file_regex,
-        log_file,
-        progress_file,
-        tidy_config,
-        skip_headers,
-        profile,
-    )
+    fixits = None
+    with tempfile.TemporaryDirectory() as fixes_dir:
+        started = run_clang_tidy(
+            clang_tidy_bin,
+            run_tidy_script,
+            build_dir,
+            check_name,
+            source_dir,
+            config.file_regex,
+            log_file,
+            progress_file,
+            tidy_config,
+            skip_headers,
+            profile,
+            fixes_dir if apply_tool else None,
+        )
+        if started and apply_tool:
+            start = time.monotonic()
+            fixits = check_fixits(fixes_dir, build_dir, source_dir, apply_tool)
+            print(f"Fix-it check time: {time.monotonic() - start:.2f}s")
+    write_result(log_dir, project.name, fixits)
 
     print(f"[{project.name}] Finished. Log saved to {log_file}")
     return started
@@ -393,6 +409,7 @@ def analyze(
     skip_headers: bool = False,
     profile: bool = False,
     toolchain: Toolchain | None = None,
+    fixits: bool = False,
 ) -> None:
     """Run clang-tidy analysis on all configured projects."""
     if not shutil.which(clang_tidy_bin) and not os.path.isfile(clang_tidy_bin):
@@ -416,6 +433,11 @@ def analyze(
             f"Error: run-clang-tidy script not found: {run_tidy_script}",
             file=sys.stderr,
         )
+        sys.exit(1)
+
+    apply_tool = find_apply_tool(clang_tidy_bin) if fixits else None
+    if fixits and apply_tool is None:
+        print(f"Error: {APPLY_TOOL} not found", file=sys.stderr)
         sys.exit(1)
 
     projects = load_projects(config_path)
@@ -467,6 +489,7 @@ def analyze(
             skip_headers,
             profile,
             toolchain,
+            apply_tool,
         )
         if not started:
             log_file = os.path.join(log_dir, f"{project.name}.log")

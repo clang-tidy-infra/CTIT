@@ -39,11 +39,12 @@ cmake -G Ninja \
     -DCLANG_TIDY_ENABLE_STATIC_ANALYZER="$STATIC_ANALYZER" \
     "${CMAKE_EXTRA_ARGS[@]}"
 
-echo "Building clang-tidy and llvm-symbolizer"
+TARGETS=(clang-tidy clang-apply-replacements llvm-symbolizer)
+echo "Building ${TARGETS[*]}"
 if [ -n "${CTIT_JOBS:-}" ]; then
-    ninja -j "$CTIT_JOBS" -C "$BUILD_DIR" clang-tidy llvm-symbolizer
+    ninja -j "$CTIT_JOBS" -C "$BUILD_DIR" "${TARGETS[@]}"
 else
-    ninja -C "$BUILD_DIR" clang-tidy llvm-symbolizer
+    ninja -C "$BUILD_DIR" "${TARGETS[@]}"
 fi
 
 echo "Build completed successfully!"

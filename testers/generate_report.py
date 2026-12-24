@@ -18,6 +18,7 @@ from crash_detection.detect_crashes import (
 from crash_detection.parse_check_profile import combine_profiles, load_profiles
 from crash_detection.post_check_timings import format_change
 from testers.config import load_projects
+from testers.fixits import BrokenFix, FixitResult, read_results
 from testers.toolchain import read_record
 
 DEFAULT_LOG_DIR = "logs"
@@ -29,6 +30,7 @@ DIAGNOSTICS_MARKER = "<!-- ctit-diagnostics -->"
 MAX_DIFF_LIST_CHARS = 25_000
 MAX_ANALYZER_NOTES = 5
 MAX_CHECK_TIMES = 10
+MAX_FIXITS_CHARS = 8_000
 _MACRO_BACKTRACE = ("expanded from macro '", "expanded from here")
 
 
@@ -440,6 +442,56 @@ def write_baseline_comparison(
     )
 
 
+def format_broken_fix(
+    fix: BrokenFix, project: str, project_urls: dict[str, str]
+) -> str:
+    location = f"{fix.file}:{fix.line}"
+    if project in project_urls and not os.path.isabs(fix.file):
+        location = f"[{location}]({project_urls[project]}/{fix.file}#L{fix.line})"
+    sources = f"`{fix.source}`"
+    if fix.sources > 1:
+        sources += f" and {_count(fix.sources - 1, 'other file')}"
+    return (
+        f"#### 🛑 {project}: {location}\n"
+        f"{html.escape(fix.message, quote=False)} `[{','.join(fix.checks)}]`\n"
+        f"Compiling {sources}\n"
+        f"````diff\n{fix.diff}\n````\n"
+    )
+
+
+def write_fixits(
+    f: TextIO, fixits: dict[str, FixitResult], project_urls: dict[str, str]
+) -> None:
+    fixes = sum(result.fixes for result in fixits.values())
+    if not fixes:
+        return
+    sources = sum(result.sources for result in fixits.values())
+    unchecked = sum(result.unchecked for result in fixits.values())
+    broken = [(project, fix) for project in fixits for fix in fixits[project].broken]
+
+    f.write("### Fix-its\n\n")
+    f.write(f"Applied {_count(fixes, 'fix-it')} in {_count(sources, 'source file')}: ")
+    f.write(f"{len(broken)} broke compilation" if broken else "all compile")
+    if unchecked:
+        f.write(f" ({_count(unchecked, 'file')} could not be checked)")
+    f.write(".\n\n")
+    if not broken:
+        return
+
+    with collapsed(f, f"Broken fix-its ({len(broken)})"):
+        written = 0
+        for shown, (project, fix) in enumerate(broken):
+            text = format_broken_fix(fix, project, project_urls)
+            if shown and written + len(text) > MAX_FIXITS_CHARS:
+                f.write(
+                    f"\n_...and {len(broken) - shown} more, see `*.fixits.json` in "
+                    "the workflow artifacts._\n"
+                )
+                break
+            f.write(text)
+            written += len(text)
+
+
 def write_project_details(
     f: TextIO, result: ProjectResult, project_urls: dict[str, str]
 ) -> None:
@@ -590,6 +642,7 @@ def generate_markdown(
     baseline_revision: str | None = None,
     toolchain: dict[str, str] | None = None,
     check_times: tuple[dict[str, float], dict[str, float]] | None = None,
+    fixits: dict[str, FixitResult] | None = None,
 ) -> None:
     """Writes the human-facing warnings report (issue.md).
 
@@ -614,7 +667,9 @@ def generate_markdown(
             if baseline_results is None:
                 f.write("### Clang-Tidy Integration Test Results\n\n")
                 write_summary_table(f, results)
-                f.write(f"\n---\n{DIAGNOSTICS_MARKER}\n")
+                f.write("\n")
+                write_fixits(f, fixits or {}, project_urls)
+                f.write(f"---\n{DIAGNOSTICS_MARKER}\n")
                 write_diagnostics(f, results, project_urls)
             else:
                 # Only the changes are shown open, everything else is collapsed.
@@ -686,6 +741,7 @@ def generate_report(
         baseline_revision,
         read_record(log_dir),
         check_times,
+        read_results(log_dir),
     )
 
 

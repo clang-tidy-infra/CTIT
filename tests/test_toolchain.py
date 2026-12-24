@@ -179,7 +179,7 @@ class TestToolchainBuilds(ToolchainDirTestCase):
         log_dir = os.path.join(self.root, "logs")
         self._analyze(log_dir, self.toolchain)
         self.assertEqual(
-            mock_analyze.call_args.args[-1], self.toolchain, "analyzes profile build"
+            mock_analyze.call_args.args[-2], self.toolchain, "analyzes profile build"
         )
         with open(os.path.join(log_dir, "demo.log"), "w") as f:
             f.write("CTIT analysis elapsed seconds: 1.000000\n")
