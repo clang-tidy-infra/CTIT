@@ -4,7 +4,7 @@ import sys
 import tempfile
 import unittest
 
-from slim_comment import GITHUB_COMMENT_LIMIT, slim_comment
+from slim_comment import GITHUB_COMMENT_LIMIT, insert_ai_analysis, slim_comment
 from testers.generate_report import (
     DIAGNOSTICS_MARKER,
     MAX_ANALYZER_NOTES,
@@ -183,13 +183,45 @@ class TestSlimCommentNotes(unittest.TestCase):
         self.assertNotIn("Notes:", result)
         self.assertLessEqual(len(result), GITHUB_COMMENT_LIMIT)
 
-    def test_notes_and_ai_analysis_both_stripped(self):
+    def test_diagnostics_are_dropped_before_the_ai_analysis(self):
         # Stripping the notes alone is not enough.
         content = _SUMMARY + "\n" + _noted_details() + "\n" + _huge_ai(50_000)
         result = slim_comment(content, ARTIFACT_URL)
-        self.assertNotIn("AI False-Positive Analysis", result)
-        self.assertNotIn("Notes:", result)
-        self.assertIn("simbody Details", result)
+        self.assertIn("AI False-Positive Analysis", result)
+        self.assertNotIn("simbody Details", result)
+        self.assertIn(ARTIFACT_URL, result)
+        self.assertLessEqual(len(result), GITHUB_COMMENT_LIMIT)
+
+
+class TestAiAnalysisFirst(unittest.TestCase):
+    """Issue #388 lost its AI analysis but kept 45K of project details."""
+
+    REPORT = _SUMMARY + "\n" + DIAGNOSTICS_MARKER + "\n" + _PROJECT_DETAILS
+
+    def test_goes_before_the_diagnostics(self):
+        content = insert_ai_analysis(self.REPORT, "| 1 | cppcheck | TP |\n")
+        ai = content.index("AI False-Positive Analysis")
+        self.assertLess(content.index("| **cppcheck** |"), ai)
+        self.assertLess(ai, content.index(DIAGNOSTICS_MARKER))
+        self.assertLess(
+            content.index("| 1 | cppcheck | TP |"), content.index("cppcheck Details")
+        )
+        self.assertEqual(content.count("<details>"), content.count("</details>"))
+
+    def test_goes_last_without_diagnostics(self):
+        content = insert_ai_analysis(_SUMMARY, "table\n")
+        self.assertTrue(content.startswith(_SUMMARY))
+        self.assertTrue(content.rstrip().endswith("</details>"))
+
+    def test_survives_when_the_diagnostics_do_not_fit(self):
+        report = _SUMMARY + "\n" + DIAGNOSTICS_MARKER + "\n" + _huge_project_details()
+        content = insert_ai_analysis(report, _AI_ANALYSIS)
+        result = slim_comment(content, ARTIFACT_URL)
+        self.assertIn("| 1 | cppcheck | lib/token.cpp:10 |", result)
+        self.assertNotIn("cppcheck Details", result)
+        self.assertLess(
+            result.index("AI False-Positive Analysis"), result.index(ARTIFACT_URL)
+        )
         self.assertLessEqual(len(result), GITHUB_COMMENT_LIMIT)
 
 
@@ -282,7 +314,9 @@ class TestSlimCommentBaseline(unittest.TestCase):
 
 
 class TestSlimCommentCLI(unittest.TestCase):
-    def _run(self, content: str, artifact_url: str) -> tuple[str, str, int]:
+    def _run(
+        self, content: str, artifact_url: str, ai_report: str | None = None
+    ) -> tuple[str, str, int]:
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = os.path.join(tmp_dir, "issue.md")
             with open(path, "w") as f:
@@ -290,8 +324,9 @@ class TestSlimCommentCLI(unittest.TestCase):
 
             import subprocess
 
+            extra = ["--ai-report", ai_report] if ai_report else []
             proc = subprocess.run(
-                [sys.executable, "slim_comment.py", path, artifact_url],
+                [sys.executable, "slim_comment.py", path, artifact_url, *extra],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -313,6 +348,19 @@ class TestSlimCommentCLI(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("AI False-Positive Analysis", content)
         self.assertIn(ARTIFACT_URL, content)
+
+    def test_adds_the_ai_report_if_it_exists(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            report = os.path.join(tmp_dir, "report.md")
+            with open(report, "w") as f:
+                f.write("| 1 | cppcheck | TP |\n")
+            content, _, code = self._run(SMALL_REPORT, ARTIFACT_URL, report)
+            self.assertEqual(code, 0)
+            self.assertIn("| 1 | cppcheck | TP |", content)
+            missing = os.path.join(tmp_dir, "missing.md")
+            content, _, code = self._run(SMALL_REPORT, ARTIFACT_URL, missing)
+            self.assertEqual(code, 0)
+            self.assertEqual(content, SMALL_REPORT)
 
     def test_missing_file_exits_nonzero(self):
         import subprocess

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Trim issue.md to fit GitHub's comment size limit.
+"""Add the AI analysis to issue.md and trim it to fit GitHub's comment size limit.
 
-Algorithm:
-  1. If content fits within limit -> return as-is.
-  2. If too long -> strip the notes of each diagnostic.
-  3. If still too long -> also strip AI analysis.
-  4. If still too long -> strip the diagnostics, keeping the summary tables.
+The AI analysis goes before the diagnostics, since it is read more often.
+If the comment is too long, it drops in this order:
+  1. The notes of each diagnostic.
+  2. The diagnostics, keeping the summary tables and the AI analysis.
+  3. The AI analysis, keeping the diagnostics if they fit on their own.
 """
 
 import argparse
+import os
 import re
 import sys
 
@@ -52,6 +53,35 @@ def _remove_spans(text: str, spans: list[tuple[int, int]]) -> str:
     return "".join(parts)
 
 
+def insert_ai_analysis(content: str, report: str) -> str:
+    """Return *content* with the AI analysis right before the diagnostics."""
+    section = (
+        f"<details>\n<summary><b>{_AI_MARKER}</b></summary>\n\n"
+        f"{report.strip()}\n\n</details>\n\n"
+    )
+    marker = content.find(DIAGNOSTICS_MARKER)
+    if marker == -1:
+        return content.rstrip("\n") + "\n\n" + section
+    return content[:marker] + section + content[marker:]
+
+
+def _split(results: str) -> tuple[str, str, str]:
+    """Split the results into the summary, the AI analysis and the diagnostics."""
+    ai_spans = [
+        (start, end)
+        for start, end in _find_details_blocks(results)
+        if _AI_MARKER in results[start:end]
+    ]
+    ai = "\n\n".join(results[start:end] for start, end in ai_spans)
+    rest = _remove_spans(results, ai_spans)
+    start = rest.find(DIAGNOSTICS_MARKER)
+    if start == -1:
+        start = rest.find("<details>")
+    if start == -1:
+        return rest, ai, ""
+    return rest[:start], ai, rest[start:]
+
+
 def _strip_notes(text: str) -> str:
     """Return *text* without diagnostic notes, saying so if it had any."""
     stripped, count = _NOTES_PATTERN.subn("", text)
@@ -77,29 +107,29 @@ def slim_comment(content: str, artifact_url: str) -> str:
         ("", content) if marker == -1 else (content[:marker], content[marker:])
     )
 
-    results = _strip_notes(results)
-    slimmed = kept + results.rstrip() + artifact_link
-    if len(slimmed) <= GITHUB_COMMENT_LIMIT:
-        return slimmed
-
-    spans = _find_details_blocks(results)
-    ai_spans = [(s, e) for s, e in spans if _AI_MARKER in results[s:e]]
-    slimmed = kept + _remove_spans(results, ai_spans).rstrip() + artifact_link
-    if len(slimmed) <= GITHUB_COMMENT_LIMIT:
-        return slimmed
-
-    # If still too long, keep only what comes before the diagnostics.
-    end = results.find(DIAGNOSTICS_MARKER)
-    if end == -1:
-        end = results.find("<details>")
-    summary = results[:end] if end != -1 else results
-    return kept + summary.rstrip() + artifact_link
+    summary, ai, diagnostics = _split(results)
+    diagnostics = _strip_notes(diagnostics)
+    slimmed = ""
+    for parts in (
+        (summary, ai, diagnostics),
+        (summary, ai),
+        (summary, diagnostics),
+        (summary,),
+    ):
+        body = "\n\n".join(part.strip("\n") for part in parts if part.strip())
+        slimmed = kept + body + artifact_link
+        if len(slimmed) <= GITHUB_COMMENT_LIMIT:
+            break
+    return slimmed
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", help="Path to issue.md (edited in place)")
     parser.add_argument("artifact_url", help="Workflow artifact URL to link to")
+    parser.add_argument(
+        "--ai-report", help="AI analysis (report.md) to add, if the file exists"
+    )
     args = parser.parse_args()
 
     try:
@@ -108,6 +138,10 @@ def main() -> None:
     except OSError as e:
         print(f"Error reading {args.file}: {e}", file=sys.stderr)
         sys.exit(1)
+
+    if args.ai_report and os.path.isfile(args.ai_report):
+        with open(args.ai_report) as file:
+            content = insert_ai_analysis(content, file.read())
 
     slimmed = slim_comment(content, args.artifact_url)
 
