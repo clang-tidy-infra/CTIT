@@ -92,6 +92,9 @@ ctit report --baseline-log-dir logs/baseline
 ctit report-template --baseline-log-dir logs/baseline
 ```
 
+Pass `--enable-check-profile` to both `analyze` runs to also compare how long
+each check took.
+
 ## Static analyzer checks
 
 `clang-analyzer-*` checks need a clang-tidy built with the static analyzer.

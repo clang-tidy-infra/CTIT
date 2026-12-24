@@ -272,6 +272,7 @@ jobs:
               --clang-tidy-binary llvm-project/build/bin/clang-tidy \
               --run-tidy-script logs/run-clang-tidy.py \
               --log-dir logs/baseline --tidy-config "$TIDY_CONFIG" \
+              --enable-check-profile \
               ${TOOLCHAIN_FILE:+--toolchain "$TOOLCHAIN_FILE"}
             echo "HAS_BASELINE=true" >> "$GITHUB_ENV"
           fi

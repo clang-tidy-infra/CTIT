@@ -15,6 +15,8 @@ from crash_detection.detect_crashes import (
     find_crashes_in_lines,
     group_by_check,
 )
+from crash_detection.parse_check_profile import combine_profiles, load_profiles
+from crash_detection.post_check_timings import format_change
 from testers.config import load_projects
 from testers.toolchain import read_record
 
@@ -26,6 +28,7 @@ RESULTS_MARKER = "<!-- ctit-results -->"
 DIAGNOSTICS_MARKER = "<!-- ctit-diagnostics -->"
 MAX_DIFF_LIST_CHARS = 25_000
 MAX_ANALYZER_NOTES = 5
+MAX_CHECK_TIMES = 10
 _MACRO_BACKTRACE = ("expanded from macro '", "expanded from here")
 
 
@@ -335,6 +338,38 @@ def write_diff_list(
     f.write("\n</details>\n\n")
 
 
+def write_check_times(
+    f: TextIO, baseline: dict[str, float], current: dict[str, float]
+) -> None:
+    """Writes the wall time of each check in both runs, biggest change first."""
+    if not baseline or not current:
+        return
+    checks = sorted(
+        baseline.keys() | current.keys(),
+        key=lambda check: (
+            -abs(current.get(check, 0.0) - baseline.get(check, 0.0)),
+            check,
+        ),
+    )
+    f.write("### Check time\n\n")
+    f.write(
+        "Wall time summed over all projects. "
+        "It varies by a few percent between runs.\n\n"
+    )
+    f.write("| Check | Baseline (s) | PR (s) | Change |\n")
+    f.write("| :--- | ---: | ---: | ---: |\n")
+    for check in checks[:MAX_CHECK_TIMES]:
+        before, after = baseline.get(check), current.get(check)
+        f.write(
+            f"| `{check}` | {'-' if before is None else f'{before:.2f}'} "
+            f"| {'-' if after is None else f'{after:.2f}'} "
+            f"| {format_change(before, after)} |\n"
+        )
+    if len(checks) > MAX_CHECK_TIMES:
+        f.write(f"\n_...and {_count(len(checks) - MAX_CHECK_TIMES, 'more check')}._\n")
+    f.write("\n")
+
+
 def write_crash_changes(
     f: TextIO, results: list[ProjectResult], baseline_results: list[ProjectResult]
 ) -> None:
@@ -554,8 +589,12 @@ def generate_markdown(
     baseline_results: list[ProjectResult] | None = None,
     baseline_revision: str | None = None,
     toolchain: dict[str, str] | None = None,
+    check_times: tuple[dict[str, float], dict[str, float]] | None = None,
 ) -> None:
-    """Writes the human-facing warnings report (issue.md)."""
+    """Writes the human-facing warnings report (issue.md).
+
+    *check_times* holds the baseline and the PR wall time of each check.
+    """
     if project_urls is None:
         project_urls = {}
 
@@ -580,6 +619,8 @@ def generate_markdown(
             else:
                 # Only the changes are shown open, everything else is collapsed.
                 write_baseline_comparison(f, results, baseline_results, project_urls)
+                if check_times:
+                    write_check_times(f, *check_times)
                 f.write(f"{RESULTS_MARKER}\n\n")
                 with collapsed(f, "PR results"):
                     write_summary_table(f, results)
@@ -630,8 +671,13 @@ def generate_report(
 ) -> None:
     results, project_urls = _load_results(log_dir)
     baseline_results = None
+    check_times = None
     if baseline_log_dir is not None:
         baseline_results, _ = _load_results(baseline_log_dir)
+        check_times = (
+            combine_profiles(load_profiles(baseline_log_dir)),
+            combine_profiles(load_profiles(log_dir)),
+        )
     generate_markdown(
         results,
         output,
@@ -639,6 +685,7 @@ def generate_report(
         baseline_results,
         baseline_revision,
         read_record(log_dir),
+        check_times,
     )
 
 
