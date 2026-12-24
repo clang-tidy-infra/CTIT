@@ -387,17 +387,6 @@ jobs:
           git pull --rebase
           git push
 
-      - name: Append AI analysis to issue.md
-        if: github.event_name != 'workflow_dispatch'
-        run: |
-          if [ -f report.md ]; then
-            {
-              printf '\n<details>\n<summary><b>AI False-Positive Analysis</b></summary>\n\n'
-              cat report.md
-              printf '\n</details>\n'
-            } >> issue.md
-          fi
-
       - name: Prepare issue comment
         if: github.event_name != 'workflow_dispatch'
         run: |
@@ -405,7 +394,8 @@ jobs:
             printf '<!-- ctit-run sha=%s -->\n\n' "$PR_HEAD_SHA" | cat - issue.md > issue.tmp
             mv issue.tmp issue.md
           fi
-          python3 slim_comment.py issue.md "${{ steps.artifact.outputs.artifact-url }}"
+          python3 slim_comment.py issue.md "${{ steps.artifact.outputs.artifact-url }}" \
+            --ai-report report.md
 
       - name: Comment results on issue
         if: github.event_name != 'workflow_dispatch'
