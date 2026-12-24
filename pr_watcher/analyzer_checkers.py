@@ -24,6 +24,11 @@ _HEADING_RE: re.Pattern[str] = re.compile(
     re.MULTILINE,
 )
 
+# A heading can list only C although the PR also tests the checker on C++.
+_CXX_TEST_RE: re.Pattern[str] = re.compile(
+    r"^clang/test/Analysis/.+\.(?:cpp|cc|cxx|C|cppm)$"
+)
+
 CheckerName: TypeAlias = str  # e.g. "alpha.unix.Stream"
 PullFile: TypeAlias = dict[str, Any]  # one entry of GET /pulls/{n}/files
 
@@ -35,9 +40,10 @@ def _added_short_names(files: list[PullFile]) -> set[str]:
     return set()
 
 
-def _language(languages: str) -> str:
+def _language(languages: str, cxx_tests: bool) -> str:
     """Pick the CTIT trigger label from a heading's languages, e.g. "C, C++"."""
-    return "c" if {part.strip() for part in languages.split(",")} == {"C"} else "cpp"
+    only_c = {part.strip() for part in languages.split(",")} == {"C"}
+    return "c" if only_c and not cxx_tests else "cpp"
 
 
 def new_analyzer_checkers(files: list[PullFile]) -> dict[CheckerName, str]:
@@ -51,6 +57,11 @@ def new_analyzer_checkers(files: list[PullFile]) -> dict[CheckerName, str]:
     """
     added: dict[CheckerName, str] = {}
     removed: set[CheckerName] = set()
+    cxx_tests: bool = any(
+        _CXX_TEST_RE.match(entry.get("filename", ""))
+        and entry.get("status") != "removed"
+        for entry in files
+    )
     for entry in files:
         if not _DOCS_RE.match(entry.get("filename", "")):
             continue
@@ -59,7 +70,7 @@ def new_analyzer_checkers(files: list[PullFile]) -> dict[CheckerName, str]:
         languages: str
         for sign, name, languages in _HEADING_RE.findall(entry.get("patch") or ""):
             if sign == "+":
-                added[name] = _language(languages)
+                added[name] = _language(languages, cxx_tests)
             else:
                 removed.add(name)
 
