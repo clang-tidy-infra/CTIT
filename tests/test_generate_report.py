@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from crash_detection.detect_crashes import Crash
+from testers.fixits import BrokenFix, FixitResult
 from testers.generate_report import (
     MAX_ANALYZER_NOTES,
     MAX_CHECK_TIMES,
@@ -23,6 +24,7 @@ from testers.generate_report import (
     write_check_times,
     write_project_details,
     write_summary_table,
+    write_fixits,
 )
 
 STACK_DUMP = (
@@ -949,6 +951,47 @@ class TestWriteCheckTimes(unittest.TestCase):
         self.assertNotIn("`misc-00`", output)
         self.assertIn(f"`misc-{MAX_CHECK_TIMES + 2:02}`", output)
         self.assertIn("...and 3 more checks.", output)
+
+
+class TestWriteFixits(unittest.TestCase):
+    def _write(self, broken, **counts):
+        counts = {"fixes": 3, "sources": 2, **counts}
+        f = io.StringIO()
+        write_fixits(
+            f,
+            {"p": FixitResult(broken=broken, **counts)},
+            {"p": "https://example.com/blob/c"},
+        )
+        return f.getvalue()
+
+    def _fix(self, line=1, message="bad <T>", diff="@@ -1 +1 @@\n-a\n+b", sources=1):
+        return BrokenFix("a.cpp", line, message, ["check"], diff, "b.cpp", sources)
+
+    def test_nothing_without_fixes(self):
+        self.assertEqual(self._write([], fixes=0, sources=0), "")
+
+    def test_all_compile(self):
+        output = self._write([], unchecked=1)
+        self.assertIn(
+            "Applied 3 fix-its in 2 source files: all compile "
+            "(1 file could not be checked).",
+            output,
+        )
+        self.assertNotIn("<details>", output)
+
+    def test_lists_broken_fixes(self):
+        output = self._write([self._fix(sources=3)])
+        self.assertIn("1 broke compilation", output)
+        self.assertIn("[a.cpp:1](https://example.com/blob/c/a.cpp#L1)", output)
+        self.assertIn("bad &lt;T&gt; `[check]`", output)
+        self.assertIn("Compiling `b.cpp` and 2 other files", output)
+        self.assertIn("\n-a\n+b\n", output)
+
+    def test_limits_the_list(self):
+        fixes = [self._fix(line, diff="x" * 5000) for line in (1, 2, 3)]
+        output = self._write(fixes)
+        self.assertIn("...and 2 more", output)
+        self.assertEqual(output.count("<details>"), output.count("</details>"))
 
 
 class TestGenerateReport(unittest.TestCase):

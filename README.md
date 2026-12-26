@@ -97,9 +97,11 @@ VariableCase: camelBack
 2. Builds `clang-tidy` with assertions enabled.
 3. Configures every [test project](docs/test-projects.md) with CMake and runs the
    check on it with `run-clang-tidy`.
-4. Posts a report listing every diagnostic per project, with links to the
-   exact source lines.
-5. Asks an AI agent to label each diagnostic as a true positive, a false
+4. If the pull request adds the check, applies its fix-its to copies of the
+   sources and checks that they still compile.
+5. Posts a report listing every diagnostic per project, with links to the
+   exact source lines, and the fix-its that break compilation.
+6. Asks an AI agent to label each diagnostic as a true positive, a false
    positive, or uncertain, and attaches its analysis to the report in a
    collapsed section. With `/baseline`, it labels only the diagnostics the PR
    adds or removes. The labels can be wrong, so check the diagnostics
