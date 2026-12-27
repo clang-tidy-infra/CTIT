@@ -38,13 +38,15 @@ class BrokenFix:
 class FixitResult:
     fixes: int = 0
     sources: int = 0
-    unchecked: int = 0
+    unapplied: int = 0  # Source files whose fixes failed to apply.
+    unchecked: int = 0  # Source files not checked for another reason.
     broken: list[BrokenFix] = field(default_factory=list)
 
 
 @dataclass
 class _SourceResult:
     fixes: set[tuple[str, int, str]] = field(default_factory=set)
+    unapplied: bool = False
     unchecked: bool = False
     broken: list[BrokenFix] = field(default_factory=list)
 
@@ -78,6 +80,10 @@ class _Change:
         return "\n".join(
             [self.diff[0], "...", *self.diff[first : first + MAX_DIFF_LINES]]
         )
+
+
+class _CannotApply(Exception):
+    pass
 
 
 class _CannotCheck(Exception):
@@ -176,7 +182,7 @@ def _apply_fixes(
         check=False,
     )
     if applied.returncode != 0:
-        raise _CannotCheck("conflicting fixes")
+        raise _CannotApply
     return files
 
 
@@ -299,6 +305,8 @@ def _check_source(
             )
             if not result.broken:
                 raise _CannotCheck("the compiler failed without an error")
+    except _CannotApply:
+        result.unapplied = True
     except (_CannotCheck, OSError):
         result.unchecked = True
     return result
@@ -328,6 +336,7 @@ def check_fixits(
     return FixitResult(
         fixes=len(set().union(*(r.fixes for r in results))),
         sources=sum(bool(r.fixes) or r.unchecked for r in results),
+        unapplied=sum(r.unapplied for r in results),
         unchecked=sum(r.unchecked for r in results),
         broken=[broken[key] for key in sorted(broken)],
     )

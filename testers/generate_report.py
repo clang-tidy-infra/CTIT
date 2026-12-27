@@ -452,10 +452,10 @@ def format_broken_fix(
     if fix.sources > 1:
         sources += f" and {_count(fix.sources - 1, 'other file')}"
     return (
-        f"#### 🛑 {project}: {location}\n"
+        f"**{project}**: {location}\n"
         f"{html.escape(fix.message, quote=False)} `[{','.join(fix.checks)}]`\n"
         f"Compiling {sources}\n"
-        f"````diff\n{fix.diff}\n````\n"
+        f"````diff\n{fix.diff}\n````\n\n"
     )
 
 
@@ -465,20 +465,23 @@ def write_fixits(
     fixes = sum(result.fixes for result in fixits.values())
     if not fixes:
         return
-    sources = sum(result.sources for result in fixits.values())
+    unapplied = sum(result.unapplied for result in fixits.values())
     unchecked = sum(result.unchecked for result in fixits.values())
     broken = [(project, fix) for project in fixits for fix in fixits[project].broken]
 
-    f.write("### Fix-its\n\n")
-    f.write(f"Applied {_count(fixes, 'fix-it')} in {_count(sources, 'source file')}: ")
-    f.write(f"{len(broken)} broke compilation" if broken else "all compile")
+    if broken:
+        f.write(f"Fix-its broke the code in {_count(len(broken), 'place')}.\n\n")
+    if unapplied:
+        f.write(f"Fix-its failed to apply in {_count(unapplied, 'file')}.\n\n")
     if unchecked:
-        f.write(f" ({_count(unchecked, 'file')} could not be checked)")
-    f.write(".\n\n")
+        f.write(f"Fix-its could not be checked in {_count(unchecked, 'file')}.\n\n")
+    if not (broken or unapplied or unchecked):
+        applied = "1 fix-it" if fixes == 1 else f"All {fixes} fix-its"
+        f.write(f"{applied} applied, code compiles.\n\n")
     if not broken:
         return
 
-    with collapsed(f, f"Broken fix-its ({len(broken)})"):
+    with collapsed(f, "Examples"):
         written = 0
         for shown, (project, fix) in enumerate(broken):
             text = format_broken_fix(fix, project, project_urls)

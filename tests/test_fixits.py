@@ -179,13 +179,13 @@ class TestCheckFixits(unittest.TestCase):
         self._add("a.c", text, {**fix, "Notes": [note]})
         self.assertEqual(self._check(), FixitResult(fixes=1, sources=1))
 
-    def test_conflicting_fixes_are_unchecked(self):
+    def test_conflicting_fixes_fail_to_apply(self):
         text = "int x = 1;\n"
         fix = self._replace("a.c", text, "1", "2")
         self._add("a.c", text, fix)
         failing_tool = shutil.which("false")
         self.assertEqual(
-            self._check(failing_tool), FixitResult(fixes=1, sources=1, unchecked=1)
+            self._check(failing_tool), FixitResult(fixes=1, sources=1, unapplied=1)
         )
 
     def test_source_without_a_compile_command_is_unchecked(self):

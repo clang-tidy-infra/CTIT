@@ -971,17 +971,23 @@ class TestWriteFixits(unittest.TestCase):
         self.assertEqual(self._write([], fixes=0, sources=0), "")
 
     def test_all_compile(self):
-        output = self._write([], unchecked=1)
-        self.assertIn(
-            "Applied 3 fix-its in 2 source files: all compile "
-            "(1 file could not be checked).",
-            output,
+        self.assertEqual(self._write([]), "All 3 fix-its applied, code compiles.\n\n")
+        self.assertEqual(
+            self._write([], fixes=1), "1 fix-it applied, code compiles.\n\n"
         )
-        self.assertNotIn("<details>", output)
+
+    def test_files_without_a_result(self):
+        self.assertEqual(
+            self._write([], unapplied=3, unchecked=1),
+            "Fix-its failed to apply in 3 files.\n\n"
+            "Fix-its could not be checked in 1 file.\n\n",
+        )
 
     def test_lists_broken_fixes(self):
         output = self._write([self._fix(sources=3)])
-        self.assertIn("1 broke compilation", output)
+        self.assertIn("Fix-its broke the code in 1 place.", output)
+        self.assertNotIn("code compiles", output)
+        self.assertNotIn("#", output.replace("#L1", ""))
         self.assertIn("[a.cpp:1](https://example.com/blob/c/a.cpp#L1)", output)
         self.assertIn("bad &lt;T&gt; `[check]`", output)
         self.assertIn("Compiling `b.cpp` and 2 other files", output)
