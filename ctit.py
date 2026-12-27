@@ -123,6 +123,11 @@ def main(argv: list[str] | None = None) -> None:
         default=False,
         help="Enable per-check timing profiles (appended to logs)",
     )
+    analyze_parser.add_argument(
+        "--check-fixits",
+        action="store_true",
+        help="Apply the fix-its to copies of the sources and check that they compile",
+    )
     analyze_parser.add_argument("--toolchain", help=TOOLCHAIN_HELP)
 
     report_parser = subparsers.add_parser(
@@ -194,6 +199,7 @@ def main(argv: list[str] | None = None) -> None:
             skip_headers=args.skip_headers,
             profile=args.enable_check_profile,
             toolchain=toolchain,
+            fixits=args.check_fixits,
         )
     elif args.command == "report":
         generate_report(

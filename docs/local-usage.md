@@ -95,6 +95,21 @@ ctit report-template --baseline-log-dir logs/baseline
 Pass `--enable-check-profile` to both `analyze` runs to also compare how long
 each check took.
 
+## Check fix-its
+
+`--check-fixits` applies the fix-its and reports the ones that break
+compilation:
+
+```bash
+ctit analyze --check-name modernize-use-nullptr --check-fixits
+ctit report
+```
+
+Each source file is compiled with only its own fix-its, like after
+`clang-tidy -fix file.cpp`. The sources in `test_projects/` stay unchanged.
+`clang-apply-replacements` must be next to clang-tidy or in `PATH`. All results
+are in `logs/<project>.fixits.json`; a report against a baseline leaves them out.
+
 ## Static analyzer checks
 
 `clang-analyzer-*` checks need a clang-tidy built with the static analyzer.
@@ -148,13 +163,13 @@ only the experimental one. `--check-name` still selects the reported warnings.
 
 Run `ctit <command> --help` for the full list of options.
 
-| Command                | What it does                                                                                                                     | Useful options                                                                                                                                                   |
-|------------------------|----------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `ctit clone`           | Clones the test projects at their pinned commits.                                                                                | `--work-dir` (default `test_projects`), `--config` (default: the bundled `projects.json`)                                                                        |
-| `ctit configure`       | Runs CMake for each project, builds required targets, and removes project `.clang-tidy` files so they cannot override the check. | `--work-dir`, `--config`                                                                                                                                         |
-| `ctit analyze`         | Runs the check on every project with `run-clang-tidy`.                                                                           | `--check-name` (required), `--clang-tidy-binary`, `--run-tidy-script`, `--tidy-config`, `--log-dir` (default `logs`), `--skip-headers`, `--enable-check-profile` |
-| `ctit report`          | Writes a Markdown report of all diagnostics.                                                                                     | `--log-dir`, `--output` (default `issue.md`), `--baseline-log-dir`, `--baseline-revision`                                                                        |
-| `ctit report-template` | Writes `report.md`, the table the AI agent fills in with true or false positive verdicts. See [AGENTS.md](../AGENTS.md).         | `--log-dir`, `--output`, `--baseline-log-dir` (only the diagnostics that changed get rows)                                                                       |
+| Command                | What it does                                                                                                                     | Useful options                                                                                                                                                                     |
+|------------------------|----------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `ctit clone`           | Clones the test projects at their pinned commits.                                                                                | `--work-dir` (default `test_projects`), `--config` (default: the bundled `projects.json`)                                                                                          |
+| `ctit configure`       | Runs CMake for each project, builds required targets, and removes project `.clang-tidy` files so they cannot override the check. | `--work-dir`, `--config`                                                                                                                                                           |
+| `ctit analyze`         | Runs the check on every project with `run-clang-tidy`.                                                                           | `--check-name` (required), `--clang-tidy-binary`, `--run-tidy-script`, `--tidy-config`, `--log-dir` (default `logs`), `--skip-headers`, `--enable-check-profile`, `--check-fixits` |
+| `ctit report`          | Writes a Markdown report of all diagnostics.                                                                                     | `--log-dir`, `--output` (default `issue.md`), `--baseline-log-dir`, `--baseline-revision`                                                                                          |
+| `ctit report-template` | Writes `report.md`, the table the AI agent fills in with true or false positive verdicts. See [AGENTS.md](../AGENTS.md).         | `--log-dir`, `--output`, `--baseline-log-dir` (only the diagnostics that changed get rows)                                                                                         |
 
 Set `CTIT_JOBS` to limit how many clang-tidy processes `analyze` runs in
 parallel.

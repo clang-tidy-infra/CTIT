@@ -291,6 +291,16 @@ jobs:
             exit 1
           fi
 
+      - name: Enable the fix-it check for new checks
+        if: env.PR_LINK != ''
+        shell: bash
+        run: |
+          # The patch is applied without docs, so a new check has no page here.
+          docs=llvm-project/clang-tools-extra/docs/clang-tidy/checks
+          if [[ "$CHECK_NAME" != clang-* ]] && ! compgen -G "$docs/${CHECK_NAME/-//}.*" > /dev/null; then
+            echo "CHECK_FIXITS=true" >> "$GITHUB_ENV"
+          fi
+
       - name: Run clang-tidy on test projects
         run: >
           ./ctit.py analyze
@@ -299,6 +309,7 @@ jobs:
           --run-tidy-script logs/run-clang-tidy.py
           --log-dir logs
           --enable-check-profile
+          ${CHECK_FIXITS:+--check-fixits}
           ${TOOLCHAIN_FILE:+--toolchain "$TOOLCHAIN_FILE"}
           ${{ env.TIDY_CONFIG && format('--tidy-config "{0}"', env.TIDY_CONFIG) || '' }}
 

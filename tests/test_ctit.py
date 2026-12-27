@@ -68,6 +68,7 @@ class TestCtitCli(unittest.TestCase):
             skip_headers=False,
             profile=False,
             toolchain=None,
+            fixits=False,
         )
 
     @patch("ctit.analyze")
@@ -92,6 +93,7 @@ class TestCtitCli(unittest.TestCase):
             skip_headers=False,
             profile=False,
             toolchain=None,
+            fixits=False,
         )
 
     @patch("ctit.analyze")
@@ -118,6 +120,7 @@ class TestCtitCli(unittest.TestCase):
             skip_headers=False,
             profile=False,
             toolchain=None,
+            fixits=False,
         )
 
     @patch("ctit.generate_report")
