@@ -927,7 +927,7 @@ class TestWriteCheckTimes(unittest.TestCase):
     def test_biggest_change_first(self):
         output = self._write(
             {"misc-a": 10.0, "misc-b": 20.0, "misc-gone": 1.0},
-            {"misc-a": 30.0, "misc-b": 21.0, "misc-new": 2.0},
+            {"misc-a": 30.0, "misc-b": 21.5, "misc-new": 2.0},
         )
         rows = [line for line in output.splitlines() if line.startswith("| `")]
         self.assertEqual(
@@ -935,11 +935,19 @@ class TestWriteCheckTimes(unittest.TestCase):
             [
                 "| `misc-a` | 10.00 | 30.00 | +20.00 (+200.0%) |",
                 "| `misc-new` | - | 2.00 | new |",
-                "| `misc-b` | 20.00 | 21.00 | +1.00 (+5.0%) |",
+                "| `misc-b` | 20.00 | 21.50 | +1.50 (+7.5%) |",
                 "| `misc-gone` | 1.00 | - | removed |",
             ],
         )
         self.assertIn("### Check time", output)
+
+    def test_hides_small_changes(self):
+        output = self._write(
+            {"misc-a": 100.0, "misc-b": 100.0}, {"misc-a": 95.0, "misc-b": 106.0}
+        )
+        self.assertNotIn("misc-a", output)
+        self.assertIn("misc-b", output)
+        self.assertEqual(self._write({"misc-a": 100.0}, {"misc-a": 105.0}), "")
 
     def test_needs_both_profiles(self):
         self.assertEqual(self._write({}, {"misc-a": 1.0}), "")
@@ -950,7 +958,7 @@ class TestWriteCheckTimes(unittest.TestCase):
         output = self._write(checks, {check: 0.0 for check in checks})
         self.assertNotIn("`misc-00`", output)
         self.assertIn(f"`misc-{MAX_CHECK_TIMES + 2:02}`", output)
-        self.assertIn("...and 3 more checks.", output)
+        self.assertIn("...and 2 more checks.", output)
 
 
 class TestWriteFixits(unittest.TestCase):
@@ -1037,7 +1045,7 @@ class TestGenerateReport(unittest.TestCase):
             generate_report(tmp_dir, output, baseline, "abc123")
             with open(output) as f:
                 report = f.read()
-            self.assertIn("abc123", report)
+            self.assertGreater(report.index("abc123"), report.index("Baseline results"))
             self.assertNotIn("### Check time", report)
             self.assertIn("PR warning", report)
             self.assertIn("Baseline warning", report)
@@ -1107,7 +1115,8 @@ class TestGenerateReport(unittest.TestCase):
             )
             with open(output) as f:
                 report = f.read()
-            self.assertIn("Check unavailable in baseline", report)
+            self.assertTrue(report.startswith("Check unavailable in baseline"))
+            self.assertGreater(report.index("abc123"), report.index("**proj**"))
             self.assertNotIn("## Baseline results", report)
             self.assertNotIn("## Changes against baseline", report)
             self.assertNotIn(RESULTS_MARKER, report)
