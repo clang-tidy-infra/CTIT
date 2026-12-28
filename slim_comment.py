@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Add the AI analysis to issue.md and trim it to fit GitHub's comment size limit.
 
-The AI analysis goes before the diagnostics, since it is read more often.
+The AI analysis goes before every other collapsed block, since it is read most.
 If the comment is too long, it drops in this order:
   1. The notes of each diagnostic.
   2. The diagnostics, keeping the summary tables and the AI analysis.
@@ -13,10 +13,10 @@ import os
 import re
 import sys
 
-from testers.generate_report import DIAGNOSTICS_MARKER, RESULTS_MARKER
+from testers.generate_report import AI_MARKER, DIAGNOSTICS_MARKER, RESULTS_MARKER
 
 GITHUB_COMMENT_LIMIT = 65536
-_AI_MARKER = "AI False-Positive Analysis"
+_AI_TITLE = "AI False-Positive Analysis"
 _DETAILS_TAG = re.compile(r"</?details>")
 _NOTES_PATTERN = re.compile(
     r"^Notes:\n(?:_[^\n]*_\n\n)?(?:\d+\. [^\n]*\n)+", re.MULTILINE
@@ -54,24 +54,30 @@ def _remove_spans(text: str, spans: list[tuple[int, int]]) -> str:
 
 
 def insert_ai_analysis(content: str, report: str) -> str:
-    """Return *content* with the AI analysis right before the diagnostics."""
+    """Return *content* with the AI analysis at its marker or before the diagnostics."""
     section = (
-        f"<details>\n<summary><b>{_AI_MARKER}</b></summary>\n\n"
+        f"<details>\n<summary><b>{_AI_TITLE}</b></summary>\n\n"
         f"{report.strip()}\n\n</details>\n\n"
     )
-    marker = content.find(DIAGNOSTICS_MARKER)
+    marker = content.find(AI_MARKER)
+    if marker == -1:
+        marker = content.find(DIAGNOSTICS_MARKER)
     if marker == -1:
         return content.rstrip("\n") + "\n\n" + section
     return content[:marker] + section + content[marker:]
 
 
+def _find_ai_blocks(text: str) -> list[tuple[int, int]]:
+    return [
+        (start, end)
+        for start, end in _find_details_blocks(text)
+        if _AI_TITLE in text[start:end]
+    ]
+
+
 def _split(results: str) -> tuple[str, str, str]:
     """Split the results into the summary, the AI analysis and the diagnostics."""
-    ai_spans = [
-        (start, end)
-        for start, end in _find_details_blocks(results)
-        if _AI_MARKER in results[start:end]
-    ]
+    ai_spans = _find_ai_blocks(results)
     ai = "\n\n".join(results[start:end] for start, end in ai_spans)
     rest = _remove_spans(results, ai_spans)
     start = rest.find(DIAGNOSTICS_MARKER)
@@ -107,17 +113,19 @@ def slim_comment(content: str, artifact_url: str) -> str:
         ("", content) if marker == -1 else (content[:marker], content[marker:])
     )
 
+    # The AI analysis is among the changes if there is a baseline.
+    kept_without_ai = _remove_spans(kept, _find_ai_blocks(kept))
     summary, ai, diagnostics = _split(results)
     diagnostics = _strip_notes(diagnostics)
     slimmed = ""
-    for parts in (
-        (summary, ai, diagnostics),
-        (summary, ai),
-        (summary, diagnostics),
-        (summary,),
+    for opening, parts in (
+        (kept, (summary, ai, diagnostics)),
+        (kept, (summary, ai)),
+        (kept_without_ai, (summary, diagnostics)),
+        (kept_without_ai, (summary,)),
     ):
         body = "\n\n".join(part.strip("\n") for part in parts if part.strip())
-        slimmed = kept + body + artifact_link
+        slimmed = opening + body + artifact_link
         if len(slimmed) <= GITHUB_COMMENT_LIMIT:
             break
     return slimmed

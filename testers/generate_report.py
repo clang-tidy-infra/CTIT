@@ -27,8 +27,11 @@ MAX_CRASH_EXAMPLES = 3
 RESULTS_MARKER = "<!-- ctit-results -->"
 # Marks where the diagnostics start, so slim_comment.py can drop them.
 DIAGNOSTICS_MARKER = "<!-- ctit-diagnostics -->"
+# slim_comment.py puts the AI analysis here, or before the diagnostics without it.
+AI_MARKER = "<!-- ctit-ai -->"
 MAX_DIFF_LIST_CHARS = 25_000
 MAX_ANALYZER_NOTES = 5
+MIN_CHECK_TIME_CHANGE = 0.05  # Smaller changes are noise.
 MAX_CHECK_TIMES = 10
 MAX_FIXITS_CHARS = 8_000
 _MACRO_BACKTRACE = ("expanded from macro '", "expanded from here")
@@ -340,24 +343,33 @@ def write_diff_list(
     f.write("\n</details>\n\n")
 
 
+def _time_changed(before: float | None, after: float | None) -> bool:
+    if before is None or after is None:
+        return True
+    return abs(after - before) > before * MIN_CHECK_TIME_CHANGE
+
+
 def write_check_times(
     f: TextIO, baseline: dict[str, float], current: dict[str, float]
 ) -> None:
-    """Writes the wall time of each check in both runs, biggest change first."""
+    """Writes the checks whose wall time changed, biggest change first."""
     if not baseline or not current:
         return
     checks = sorted(
-        baseline.keys() | current.keys(),
+        (
+            check
+            for check in baseline.keys() | current.keys()
+            if _time_changed(baseline.get(check), current.get(check))
+        ),
         key=lambda check: (
             -abs(current.get(check, 0.0) - baseline.get(check, 0.0)),
             check,
         ),
     )
+    if not checks:
+        return
     f.write("### Check time\n\n")
-    f.write(
-        "Wall time summed over all projects. "
-        "It varies by a few percent between runs.\n\n"
-    )
+    f.write("Wall time summed over all projects.\n\n")
     f.write("| Check | Baseline (s) | PR (s) | Change |\n")
     f.write("| :--- | ---: | ---: | ---: |\n")
     for check in checks[:MAX_CHECK_TIMES]:
@@ -410,6 +422,7 @@ def write_baseline_comparison(
             )
         else:
             f.write("No diagnostic changes: neither run reports any diagnostics.\n\n")
+        f.write(f"{AI_MARKER}\n\n")
         return
 
     f.write("| Project | Baseline | PR | New | Removed |\n")
@@ -431,6 +444,7 @@ def write_baseline_comparison(
             f"{_count(len(unchanged), 'other project')} did not change.\n\n"
         )
 
+    f.write(f"{AI_MARKER}\n\n")
     write_diff_list(
         f, "New in PR", [(d.name, i) for d in changed for i in d.new], project_urls
     )
@@ -602,11 +616,6 @@ def write_ai_report_template(
     each, numbered on from one table to the next.
     """
     f.write("### AI FP Analysis\n\n")
-    if baseline_results is not None:
-        f.write(
-            "Only the diagnostics that changed against the baseline are analyzed. "
-            "A removed diagnostic is judged as the baseline reported it.\n\n"
-        )
 
     groups = [
         (title, rows)
@@ -661,17 +670,19 @@ def generate_markdown(
                     f"Toolchain profile: `{toolchain['name']}` "
                     f"({toolchain['stdlib']}, key `{toolchain['key']}`)\n\n"
                 )
-            if baseline_revision:
-                f.write(f"Baseline LLVM revision: `{baseline_revision}`\n\n")
-                if baseline_results is None:
-                    f.write(
-                        "Check unavailable in baseline; baseline analysis skipped.\n\n"
-                    )
+            revision = (
+                f"Baseline LLVM revision: `{baseline_revision}`\n\n"
+                if baseline_revision
+                else ""
+            )
+            if baseline_revision and baseline_results is None:
+                f.write("Check unavailable in baseline; baseline analysis skipped.\n\n")
             if baseline_results is None:
                 f.write("### Clang-Tidy Integration Test Results\n\n")
                 write_summary_table(f, results)
                 f.write("\n")
                 write_fixits(f, fixits or {}, project_urls)
+                f.write(revision)
                 f.write(f"---\n{DIAGNOSTICS_MARKER}\n")
                 write_diagnostics(f, results, project_urls)
             else:
@@ -683,6 +694,7 @@ def generate_markdown(
                 with collapsed(f, "PR results"):
                     write_summary_table(f, results)
                 with collapsed(f, "Baseline results"):
+                    f.write(revision)
                     write_summary_table(f, baseline_results)
                 f.write(f"{DIAGNOSTICS_MARKER}\n\n")
                 if has_diagnostics(results):

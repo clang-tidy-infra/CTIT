@@ -6,6 +6,7 @@ import unittest
 
 from slim_comment import GITHUB_COMMENT_LIMIT, insert_ai_analysis, slim_comment
 from testers.generate_report import (
+    AI_MARKER,
     DIAGNOSTICS_MARKER,
     MAX_ANALYZER_NOTES,
     RESULTS_MARKER,
@@ -263,6 +264,31 @@ class TestSlimCommentBaseline(unittest.TestCase):
 
     def _report(self, results):
         return self.CHANGES + RESULTS_MARKER + "\n\n" + results
+
+    def _report_with_ai(self, ai, results):
+        changes = self.CHANGES.replace("<details>", AI_MARKER + "\n\n<details>", 1)
+        return insert_ai_analysis(changes + RESULTS_MARKER + "\n\n" + results, ai)
+
+    def test_ai_analysis_is_the_first_collapsed_block(self):
+        content = self._report_with_ai("verdicts", _SUMMARY)
+        self.assertLess(content.index("| **Total** |"), content.index("verdicts"))
+        self.assertLess(content.index("verdicts"), content.index("New in PR (1)"))
+
+    def test_leading_ai_analysis_outlives_the_diagnostics(self):
+        content = self._report_with_ai("verdicts", _SUMMARY + _huge_project_details())
+        result = slim_comment(content, ARTIFACT_URL)
+        self.assertIn("verdicts", result)
+        self.assertNotIn("cppcheck Details", result)
+        self.assertLessEqual(len(result), GITHUB_COMMENT_LIMIT)
+
+    def test_huge_leading_ai_analysis_is_stripped(self):
+        ai = "x" * GITHUB_COMMENT_LIMIT
+        content = self._report_with_ai(ai, _SUMMARY + _PROJECT_DETAILS)
+        result = slim_comment(content, ARTIFACT_URL)
+        self.assertNotIn("AI False-Positive Analysis", result)
+        self.assertIn("New in PR (1)", result)
+        self.assertIn("cppcheck Details", result)
+        self.assertLessEqual(len(result), GITHUB_COMMENT_LIMIT)
 
     def test_changes_survive_when_ai_analysis_is_stripped(self):
         content = self._report(_SUMMARY + _PROJECT_DETAILS + _huge_ai())
